@@ -1,0 +1,89 @@
+.TH AB-INSPECT 1 "2026-05-28" "AstraBash 2.3.0" "AstraBash CLI Reference"
+.SH NAME
+ab\-inspect \- show detailed information about an AstraBash module
+.SH SYNOPSIS
+.B ab inspect
+\fIMODULE\fR [\fIOPTIONS\fR]
+.SH DESCRIPTION
+Display detailed information about an AstraBash module including its
+metadata, exported functions, dependencies, and compatibility.
+.SH OPTIONS
+.TP
+.B \-\-format FORMAT
+Output format. Values: \fBhuman\fR (default), \fBjson\fR, \fBplain\fR.
+.TP
+.B \-\-exports
+Show only the list of exported function names.
+.TP
+.B \-\-deps
+Show only the dependency tree.
+.TP
+.B \-\-no\-color
+Disable ANSI color in output.
+.SH OUTPUT
+For a module named \fBstr\fR:
+.PP
+.nf
+    Module: str
+    ──────────────────────────────────────
+    Version:     1.0.0
+    Description: String manipulation utilities
+    Author:      AstraBash
+    Lazy:        yes (on-demand)
+    Tags:        text, utility, core
+    Compat:      bash4, bash5, zsh
+    Loaded:      no
+    
+    Dependencies:
+      (none)
+    
+    Exports (13 functions):
+      ab::str::trim
+      ab::str::upper
+      ab::str::lower
+      ab::str::length
+      ab::str::contains
+      ab::str::starts_with
+      ab::str::ends_with
+      ab::str::replace
+      ab::str::replace_all
+      ab::str::split
+      ab::str::repeat
+      ab::str::pad_left
+      ab::str::pad_right
+.fi
+.SH EXAMPLES
+Inspect the task module:
+.PP
+.nf
+    ab inspect task
+.fi
+.PP
+Show only exports as a list:
+.PP
+.nf
+    ab inspect str --exports
+.fi
+.PP
+JSON output for scripting:
+.PP
+.nf
+    ab inspect http --format json | jq '.deps[]'
+.fi
+.PP
+Show dependency tree:
+.PP
+.nf
+    ab inspect task --deps
+.fi
+.SH EXIT STATUS
+.TP
+.B 0
+Module found and information displayed.
+.TP
+.B 1
+Module not found.
+.SH SEE ALSO
+.BR ab (1),
+.BR astrabash (7),
+.BR ab-generate (1)

@@ -1,0 +1,523 @@
+#!/usr/bin/env bash
+# =============================================================================
+# AstraBash Module: task — Background Task Manager & Job Queue
+# =============================================================================
+# Manages background shell jobs with:
+#   - Named tasks with status tracking
+#   - Parallel execution with configurable concurrency
+#   - Wait/cancel/status operations
+#   - Captured stdout/stderr per task
+#   - Callbacks on completion/failure
+#   - Pipeline and pool modes
+# =============================================================================
+
+[[ -n "${_AB_MOD_TASK_LOADED:-}" ]] && return 0
+readonly _AB_MOD_TASK_LOADED=1
+
+# ---------------------------------------------------------------------------
+# State
+# ---------------------------------------------------------------------------
+_AB_TASK_MAX_JOBS=4
+_AB_TASK_COUNTER=0
+_AB_TASK_TMPDIR="${TMPDIR:-/tmp}/astrabash.tasks.$$"
+# Last task ID created by run_async — read this instead of using TID=$(run_async ...)
+# because $() waits for background jobs before returning (bash behaviour).
+_AB_TASK_LAST_ID=""
+
+ab::compat::declare_assoc _AB_TASK_PIDS      # task_id → PID
+ab::compat::declare_assoc _AB_TASK_STATUS    # task_id → running|done|failed|cancelled
+ab::compat::declare_assoc _AB_TASK_EXIT_CODE # task_id → exit code
+ab::compat::declare_assoc _AB_TASK_LABELS    # task_id → human label
+ab::compat::declare_assoc _AB_TASK_ON_DONE   # task_id → completion callback fn
+ab::compat::declare_assoc _AB_TASK_ON_FAIL   # task_id → failure callback fn
+
+mkdir -p "${_AB_TASK_TMPDIR}" 2>/dev/null || true
+
+# Cleanup on exit
+_ab_task_cleanup_handler() {
+  ab::task::cancel_all 2>/dev/null || true
+  rm -rf "${_AB_TASK_TMPDIR}" 2>/dev/null || true
+}
+trap '_ab_task_cleanup_handler' EXIT
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+ab::task::set_max_jobs() { _AB_TASK_MAX_JOBS="${1:-4}"; }
+ab::task::get_max_jobs() { printf '%d' "${_AB_TASK_MAX_JOBS}"; }
+
+# ---------------------------------------------------------------------------
+# Internal: generate unique task ID
+# ---------------------------------------------------------------------------
+_ab_task_new_id() {
+  _AB_TASK_COUNTER=$((_AB_TASK_COUNTER + 1))
+  printf 'task_%d' "${_AB_TASK_COUNTER}"
+}
+
+_ab_task_output_file() { printf '%s/%s.out' "${_AB_TASK_TMPDIR}" "$1"; }
+_ab_task_err_file() { printf '%s/%s.err' "${_AB_TASK_TMPDIR}" "$1"; }
+
+# ---------------------------------------------------------------------------
+# ab::task::run CMD [ARGS...] — run synchronously, return exit code
+# ---------------------------------------------------------------------------
+ab::task::run() {
+  "$@"
+}
+
+# ---------------------------------------------------------------------------
+# ab::task::run_async [--label LABEL] [--done FN] [--fail FN] CMD [ARGS...]
+# Run a command asynchronously. Prints task_id to stdout.
+# ---------------------------------------------------------------------------
+ab::task::run_async() {
+  local label="" on_done="" on_fail=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --label)
+        label="$2"
+        shift 2
+        ;;
+      --done)
+        on_done="$2"
+        shift 2
+        ;;
+      --fail)
+        on_fail="$2"
+        shift 2
+        ;;
+      *) break ;;
+    esac
+  done
+
+  local task_id
+  task_id="$(_ab_task_new_id)"
+  local out_file err_file
+  out_file="$(_ab_task_output_file "${task_id}")"
+  err_file="$(_ab_task_err_file "${task_id}")"
+
+  local cmd_label="${label:-$*}"
+  ab::compat::assoc_set _AB_TASK_LABELS "${task_id}" "${cmd_label}"
+  ab::compat::assoc_set _AB_TASK_STATUS "${task_id}" "running"
+  ab::compat::assoc_set _AB_TASK_EXIT_CODE "${task_id}" ""
+  [[ -n "${on_done}" ]] && ab::compat::assoc_set _AB_TASK_ON_DONE "${task_id}" "${on_done}"
+  [[ -n "${on_fail}" ]] && ab::compat::assoc_set _AB_TASK_ON_FAIL "${task_id}" "${on_fail}"
+
+  # Write initial state to files so parent shell can read after TID=$(run_async ...)
+  printf 'running' >"${_AB_TASK_TMPDIR}/${task_id}.status"
+  printf '%s' "${cmd_label}" >"${_AB_TASK_TMPDIR}/${task_id}.label"
+  [[ -n "${on_done}" ]] && printf '%s' "${on_done}" >"${_AB_TASK_TMPDIR}/${task_id}.on_done"
+  [[ -n "${on_fail}" ]] && printf '%s' "${on_fail}" >"${_AB_TASK_TMPDIR}/${task_id}.on_fail"
+
+  # Launch in background
+  {
+    local rc=0
+    "$@" >"${out_file}" 2>"${err_file}" || rc=$?
+    # Write exit code and final status to files
+    printf '%d' "${rc}" >"${_AB_TASK_TMPDIR}/${task_id}.rc"
+    if [[ "${rc}" -eq 0 ]]; then
+      printf 'done' >"${_AB_TASK_TMPDIR}/${task_id}.status"
+    else
+      printf 'failed' >"${_AB_TASK_TMPDIR}/${task_id}.status"
+    fi
+  } &
+
+  local pid=$!
+  # Disown prevents SIGHUP from killing this job when a $() subshell exits,
+  # which enables the TID=$(run_async ...) usage pattern. We rely on the
+  # .rc/.status files for completion detection instead of wait(1).
+  disown "${pid}" 2>/dev/null || true
+
+  ab::compat::assoc_set _AB_TASK_PIDS "${task_id}" "${pid}"
+  # Write PID to file for cross-subshell visibility
+  printf '%d' "${pid}" >"${_AB_TASK_TMPDIR}/${task_id}.pid"
+
+  # Store last task ID in global so callers can use:
+  #   ab::task::run_async sleep 5
+  #   TID="${_AB_TASK_LAST_ID}"
+  # instead of TID=$(run_async sleep 5) which blocks until the task finishes.
+  _AB_TASK_LAST_ID="${task_id}"
+  printf '%s' "${task_id}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::task::wait TASK_ID — wait for specific task, return its exit code
+# ---------------------------------------------------------------------------
+ab::task::wait() {
+  local task_id="$1"
+  local pid
+  pid="$(ab::compat::assoc_get _AB_TASK_PIDS "${task_id}" 2>/dev/null)"
+  # Fall back to pid file (task may have been created in a subshell via TID=$(run_async ...))
+  if [[ -z "${pid}" ]]; then
+    local pid_file="${_AB_TASK_TMPDIR}/${task_id}.pid"
+    [[ -f "${pid_file}" ]] && pid="$(cat "${pid_file}" 2>/dev/null)"
+  fi
+  [[ -z "${pid}" ]] && return 1
+
+  local rc=0
+  local rc_file="${_AB_TASK_TMPDIR}/${task_id}.rc"
+
+  # Try the shell built-in wait first. If the process is not a direct child
+  # (e.g. it was launched inside a $() subshell), wait returns 127.
+  # In that case, fall back to polling on the .rc file.
+  if ! wait "${pid}" 2>/dev/null; then
+    rc=$?
+    if [[ "${rc}" -eq 127 ]]; then
+      # Not a child process — poll until .rc file appears (written by background job)
+      local deadline=$(($(date +%s) + 300)) # 5-minute safety timeout
+      while [[ ! -f "${rc_file}" ]]; do
+        sleep 0.05 2>/dev/null || sleep 1
+        (($(date +%s) > deadline)) && break
+      done
+      rc=0 # default; will be overridden by rc_file below
+    fi
+  fi
+
+  # Read actual exit code from file (authoritative source)
+  if [[ -f "${rc_file}" ]]; then
+    rc="$(cat "${rc_file}" 2>/dev/null || printf '%d' "${rc}")"
+  fi
+
+  ab::compat::assoc_set _AB_TASK_EXIT_CODE "${task_id}" "${rc}"
+  if [[ "${rc}" -eq 0 ]]; then
+    ab::compat::assoc_set _AB_TASK_STATUS "${task_id}" "done"
+    local cb
+    cb="$(ab::compat::assoc_get _AB_TASK_ON_DONE "${task_id}" 2>/dev/null)"
+    if [[ -z "${cb}" ]]; then
+      local cb_file="${_AB_TASK_TMPDIR}/${task_id}.on_done"
+      [[ -f "${cb_file}" ]] && cb="$(cat "${cb_file}" 2>/dev/null)"
+    fi
+    [[ -n "${cb}" ]] && ab::compat::function_exists "${cb}" && "${cb}" "${task_id}" || true
+  else
+    ab::compat::assoc_set _AB_TASK_STATUS "${task_id}" "failed"
+    local cb
+    cb="$(ab::compat::assoc_get _AB_TASK_ON_FAIL "${task_id}" 2>/dev/null)"
+    if [[ -z "${cb}" ]]; then
+      local cb_file="${_AB_TASK_TMPDIR}/${task_id}.on_fail"
+      [[ -f "${cb_file}" ]] && cb="$(cat "${cb_file}" 2>/dev/null)"
+    fi
+    [[ -n "${cb}" ]] && ab::compat::function_exists "${cb}" && "${cb}" "${task_id}" "${rc}" || true
+  fi
+
+  return "${rc}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::task::wait_all — wait for all running tasks
+# ---------------------------------------------------------------------------
+ab::task::wait_all() {
+  local task_id rc=0 any_failed=0
+  for task_id in $(ab::compat::assoc_keys _AB_TASK_PIDS | tr ' ' '\n'); do
+    local status
+    status="$(ab::compat::assoc_get _AB_TASK_STATUS "${task_id}")"
+    [[ "${status}" == "running" ]] || continue
+    ab::task::wait "${task_id}" || any_failed=1
+  done
+  return "${any_failed}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::task::wait_any — wait for the first task to complete, return task_id
+# ---------------------------------------------------------------------------
+ab::task::wait_any() {
+  while true; do
+    local task_id
+    for task_id in $(ab::compat::assoc_keys _AB_TASK_PIDS | tr ' ' '\n'); do
+      local status pid
+      status="$(ab::compat::assoc_get _AB_TASK_STATUS "${task_id}")"
+      [[ "${status}" != "running" ]] && {
+        printf '%s' "${task_id}"
+        return 0
+      }
+      pid="$(ab::compat::assoc_get _AB_TASK_PIDS "${task_id}")"
+      if [[ -n "${pid}" ]] && ! kill -0 "${pid}" 2>/dev/null; then
+        ab::task::wait "${task_id}" 2>/dev/null || true
+        printf '%s' "${task_id}"
+        return 0
+      fi
+    done
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+}
+
+# ---------------------------------------------------------------------------
+# ab::task::run_parallel [--jobs N] CMD_LIST...
+# Run multiple commands in parallel up to max_jobs concurrency.
+# CMD_LIST: each element is a string "cmd arg1 arg2"
+# ---------------------------------------------------------------------------
+ab::task::run_parallel() {
+  local max_jobs="${_AB_TASK_MAX_JOBS}"
+
+  while [[ $# -gt 0 && "$1" == --* ]]; do
+    case "$1" in
+      --jobs)
+        max_jobs="$2"
+        shift 2
+        ;;
+      *) shift ;;
+    esac
+  done
+
+  local -a task_ids=()
+  local -a cmds=("$@")
+  local running=0 failed=0 cmd
+
+  for cmd in "${cmds[@]}"; do
+    # Wait if at capacity
+    while ((running >= max_jobs)); do
+      local done_id
+      done_id="$(ab::task::wait_any)"
+      running=$((running - 1))
+      local ec
+      ec="$(ab::task::exit_code "${done_id}")"
+      [[ "${ec}" -ne 0 ]] && failed=$((failed + 1)) || true
+    done
+
+    # shellcheck disable=SC2086
+    ab::task::run_async ${cmd}
+    task_ids+=("${_AB_TASK_LAST_ID}")
+    running=$((running + 1))
+  done
+
+  # Wait for remaining
+  local tid
+  for tid in "${task_ids[@]}"; do
+    local status
+    status="$(ab::task::status "${tid}")"
+    [[ "${status}" == "running" ]] || continue
+    ab::task::wait "${tid}" || failed=$((failed + 1))
+  done
+
+  return "${failed}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::task::run_pool CONCURRENCY CMD [ARGS...] < INPUTS
+# Read lines from stdin, run CMD with each line as last arg, N at a time.
+# ---------------------------------------------------------------------------
+ab::task::run_pool() {
+  local concurrency="${1:-${_AB_TASK_MAX_JOBS}}"
+  shift
+  local cmd=("$@")
+  local -a task_ids=()
+  local running=0 failed=0
+
+  local input
+  while IFS= read -r input; do
+    while ((running >= concurrency)); do
+      local done_id
+      done_id="$(ab::task::wait_any)"
+      running=$((running - 1))
+      local ec
+      ec="$(ab::task::exit_code "${done_id}")"
+      [[ "${ec}" -ne 0 ]] && failed=$((failed + 1)) || true
+    done
+    ab::task::run_async "${cmd[@]}" "${input}"
+    task_ids+=("${_AB_TASK_LAST_ID}")
+    running=$((running + 1))
+  done
+
+  local tid
+  for tid in "${task_ids[@]}"; do
+    local status
+    status="$(ab::task::status "${tid}")"
+    [[ "${status}" == "running" ]] || continue
+    ab::task::wait "${tid}" || failed=$((failed + 1))
+  done
+
+  return "${failed}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::task::run_pipeline CMD1 [ARGS1] "| CMD2 [ARGS2]" ...
+# Chain commands in a shell pipeline, run as a single async task.
+# ---------------------------------------------------------------------------
+ab::task::run_pipeline() {
+  local pipeline="${*// | / | }"
+  ab::task::run_async bash -c "${pipeline}"
+  printf '%s' "${_AB_TASK_LAST_ID}"
+}
+
+# ---------------------------------------------------------------------------
+# Cancel operations
+# ---------------------------------------------------------------------------
+ab::task::cancel() {
+  local task_id="$1"
+  local pid
+  pid="$(ab::compat::assoc_get _AB_TASK_PIDS "${task_id}" 2>/dev/null)"
+  if [[ -z "${pid}" ]]; then
+    local pid_file="${_AB_TASK_TMPDIR}/${task_id}.pid"
+    [[ -f "${pid_file}" ]] && pid="$(cat "${pid_file}" 2>/dev/null)"
+  fi
+  [[ -z "${pid}" ]] && return 1
+  kill -TERM "${pid}" 2>/dev/null || kill -KILL "${pid}" 2>/dev/null || true
+  ab::compat::assoc_set _AB_TASK_STATUS "${task_id}" "cancelled"
+  ab::compat::assoc_set _AB_TASK_EXIT_CODE "${task_id}" "130"
+  printf 'cancelled' >"${_AB_TASK_TMPDIR}/${task_id}.status" 2>/dev/null || true
+}
+
+ab::task::cancel_all() {
+  local task_id
+  for task_id in $(ab::compat::assoc_keys _AB_TASK_PIDS | tr ' ' '\n'); do
+    local status
+    status="$(ab::compat::assoc_get _AB_TASK_STATUS "${task_id}")"
+    [[ "${status}" == "running" ]] && ab::task::cancel "${task_id}" || true
+  done
+}
+
+# ---------------------------------------------------------------------------
+# Status queries
+# File-based fallback handles the cross-subshell case (TID=$(run_async ...))
+# ---------------------------------------------------------------------------
+ab::task::status() {
+  local task_id="$1"
+  local st
+  st="$(ab::compat::assoc_get _AB_TASK_STATUS "${task_id}" 2>/dev/null)"
+  if [[ -z "${st}" ]]; then
+    local status_file="${_AB_TASK_TMPDIR}/${task_id}.status"
+    [[ -f "${status_file}" ]] && st="$(cat "${status_file}" 2>/dev/null)"
+  fi
+  printf '%s' "${st:-}"
+}
+
+ab::task::exit_code() {
+  local task_id="$1"
+  local ec
+  ec="$(ab::compat::assoc_get _AB_TASK_EXIT_CODE "${task_id}" 2>/dev/null)"
+  if [[ -z "${ec}" ]]; then
+    local rc_file="${_AB_TASK_TMPDIR}/${task_id}.rc"
+    [[ -f "${rc_file}" ]] && ec="$(cat "${rc_file}" 2>/dev/null)"
+  fi
+  printf '%s' "${ec:-}"
+}
+
+ab::task::is_running() {
+  local task_id="$1"
+  local st
+  st="$(ab::task::status "${task_id}")"
+  # If status file says running, also verify the process is still alive
+  if [[ "${st}" == "running" ]]; then
+    local pid
+    pid="$(ab::compat::assoc_get _AB_TASK_PIDS "${task_id}" 2>/dev/null)"
+    if [[ -z "${pid}" ]]; then
+      local pid_file="${_AB_TASK_TMPDIR}/${task_id}.pid"
+      [[ -f "${pid_file}" ]] && pid="$(cat "${pid_file}" 2>/dev/null)"
+    fi
+    # Process still alive or we don't know PID yet — treat as running
+    [[ -z "${pid}" ]] || kill -0 "${pid}" 2>/dev/null
+    return $?
+  fi
+  return 1
+}
+
+ab::task::is_done() { [[ "$(ab::task::status "$1")" == "done" ]]; }
+ab::task::is_failed() { [[ "$(ab::task::status "$1")" == "failed" ]]; }
+
+ab::task::output() {
+  local task_id="$1" stream="${2:-stdout}"
+  local file
+  if [[ "${stream}" == "stderr" || "${stream}" == "err" ]]; then
+    file="$(_ab_task_err_file "${task_id}")"
+  else
+    file="$(_ab_task_output_file "${task_id}")"
+  fi
+  [[ -f "${file}" ]] && cat "${file}" 2>/dev/null || true
+}
+
+ab::task::result() { ab::task::output "$1" stdout; }
+
+ab::task::list() {
+  printf '\n\033[1;36m── Task Registry ──\033[0m\n'
+  local task_id
+  for task_id in $(ab::compat::assoc_keys _AB_TASK_LABELS | tr ' ' '\n' | sort); do
+    local label status pid ec
+    label="$(ab::compat::assoc_get _AB_TASK_LABELS "${task_id}")"
+    status="$(ab::compat::assoc_get _AB_TASK_STATUS "${task_id}")"
+    pid="$(ab::compat::assoc_get _AB_TASK_PIDS "${task_id}")"
+    ec="$(ab::compat::assoc_get _AB_TASK_EXIT_CODE "${task_id}")"
+    local status_color="\033[0;37m"
+    case "${status}" in
+      running) status_color="\033[0;33m" ;;
+      done) status_color="\033[0;32m" ;;
+      failed) status_color="\033[0;31m" ;;
+      cancelled) status_color="\033[0;90m" ;;
+    esac
+    printf "  \033[0;36m%-12s\033[0m  ${status_color}%-10s\033[0m  pid=%-7s  ec=%-4s  %s\n" \
+      "${task_id}" "${status}" "${pid:-?}" "${ec:-?}" "${label}"
+  done
+  printf '\n'
+}
+
+ab::task::cleanup() {
+  if [[ "${AB_SHELL}" == "zsh" ]]; then
+    typeset -gA _AB_TASK_PIDS=()
+    typeset -gA _AB_TASK_STATUS=()
+    typeset -gA _AB_TASK_EXIT_CODE=()
+    typeset -gA _AB_TASK_LABELS=()
+    typeset -gA _AB_TASK_ON_DONE=()
+    typeset -gA _AB_TASK_ON_FAIL=()
+  else
+    _AB_TASK_PIDS=()
+    _AB_TASK_STATUS=()
+    _AB_TASK_EXIT_CODE=()
+    _AB_TASK_LABELS=()
+    _AB_TASK_ON_DONE=()
+    _AB_TASK_ON_FAIL=()
+  fi
+  rm -f "${_AB_TASK_TMPDIR}"/*.{out,err,rc} 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------------------
+# Higher-order task combinators
+# ---------------------------------------------------------------------------
+
+ab::task::map() {
+  local fn="$1"
+  shift
+  local item result=""
+  for item in "$@"; do
+    ab::task::run_async "${fn}" "${item}"
+    result+="${_AB_TASK_LAST_ID}"$'\n'
+  done
+  printf '%s' "${result}"
+}
+
+ab::task::filter() {
+  local predicate="$1"
+  shift
+  local item
+  for item in "$@"; do
+    "${predicate}" "${item}" 2>/dev/null && printf '%s\n' "${item}"
+  done
+}
+
+ab::task::reduce() {
+  local fn="$1" acc="$2"
+  shift 2
+  local item
+  for item in "$@"; do
+    acc="$("${fn}" "${acc}" "${item}")"
+  done
+  printf '%s' "${acc}"
+}
+
+ab::task::throttle() {
+  local rate_per_sec="$1" fn="$2"
+  shift 2
+  local delay
+  delay="$(awk "BEGIN { printf \"%.4f\", 1.0/${rate_per_sec} }")"
+  local item
+  for item in "$@"; do
+    "${fn}" "${item}"
+    sleep "${delay}" 2>/dev/null || true
+  done
+}
+
+ab::task::on_complete() {
+  local task_id="$1" callback="$2"
+  ab::compat::assoc_set _AB_TASK_ON_DONE "${task_id}" "${callback}"
+}
+
+ab::task::on_fail() {
+  local task_id="$1" callback="$2"
+  ab::compat::assoc_set _AB_TASK_ON_FAIL "${task_id}" "${callback}"
+}

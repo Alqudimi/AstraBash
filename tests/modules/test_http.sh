@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Test Suite: http module
+# =============================================================================
+
+set -euo pipefail
+
+TESTS_PASSED=0
+TESTS_FAILED=0
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AB_ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+
+_t_ok() {
+  TESTS_PASSED=$((TESTS_PASSED + 1))
+  printf '  \033[0;32m✔\033[0m %s\n' "$1"
+}
+_t_fail() {
+  TESTS_FAILED=$((TESTS_FAILED + 1))
+  printf '  \033[0;31m✖\033[0m %s\n  expected=%s got=%s\n' "$1" "${2:-?}" "${3:-?}"
+}
+_t_eq() { [[ "$2" == "$3" ]] && _t_ok "$1" || _t_fail "$1" "$2" "$3"; }
+_t_true() {
+  local name="$1"
+  shift
+  ("$@" 2>/dev/null) && _t_ok "${name}" || _t_fail "${name}" "true" "false"
+}
+_t_false() {
+  local name="$1"
+  shift
+  (! "$@" 2>/dev/null) && _t_ok "${name}" || _t_fail "${name}" "false" "true"
+}
+_t_hdr() { printf '\n\033[1;33m── %s ──\033[0m\n' "$1"; }
+_t_skip() { printf '  \033[0;33m○ SKIP\033[0m  %s\n' "$1"; }
+
+# Load runtime + http module
+AB_BOOT_MODE="fast"
+AB_PLUGINS_ENABLED=0
+source "${AB_ROOT_DIR}/astrabash.sh"
+ab::import http
+
+# ---------------------------------------------------------------------------
+_t_hdr "URL Encoding / Decoding"
+
+_t_eq "url_encode: spaces" "hello%20world" "$(ab::http::url_encode "hello world")"
+_t_eq "url_encode: special" "foo%3Dbar%26baz%3D1" "$(ab::http::url_encode "foo=bar&baz=1")"
+_t_eq "url_encode: slash" "path%2Fto%2Ffile" "$(ab::http::url_encode "path/to/file")"
+_t_eq "url_encode: alphanumeric passthrough" "Hello123" "$(ab::http::url_encode "Hello123")"
+_t_eq "url_encode: tilde" "~user" "$(ab::http::url_encode "~user")"
+_t_eq "url_encode: empty" "" "$(ab::http::url_encode "")"
+
+_t_eq "url_decode: spaces" "hello world" "$(ab::http::url_decode "hello%20world")"
+_t_eq "url_decode: plus to space" "hello world" "$(ab::http::url_decode "hello+world")"
+_t_eq "url_decode: special" "foo=bar" "$(ab::http::url_decode "foo%3Dbar")"
+_t_eq "url_decode: empty" "" "$(ab::http::url_decode "")"
+
+# ---------------------------------------------------------------------------
+_t_hdr "Query String Building"
+
+Q1="$(ab::http::build_query "key=value")"
+_t_eq "build_query: single pair" "key=value" "${Q1}"
+
+Q2="$(ab::http::build_query "a=1" "b=2" "c=3")"
+_t_eq "build_query: multiple pairs" "a=1&b=2&c=3" "${Q2}"
+
+Q3="$(ab::http::build_query "q=hello world")"
+_t_eq "build_query: encodes value" "q=hello%20world" "${Q3}"
+
+Q4="$(ab::http::build_query "search=foo&bar")"
+_t_eq "build_query: encodes ampersand in value" "search=foo%26bar" "${Q4}"
+
+# ---------------------------------------------------------------------------
+_t_hdr "Configuration API"
+
+ab::http::reset
+
+ab::http::set_timeout 15
+_t_eq "set_timeout stores value" "15" "${_AB_HTTP_TIMEOUT}"
+
+ab::http::set_user_agent "TestAgent/1.0"
+_t_eq "set_user_agent stores value" "TestAgent/1.0" "${_AB_HTTP_USER_AGENT}"
+
+ab::http::set_auth "user:pass"
+_t_eq "set_auth stores value" "user:pass" "${_AB_HTTP_AUTH}"
+
+ab::http::set_retry 3 2
+_t_eq "set_retry: count" "3" "${_AB_HTTP_RETRY}"
+_t_eq "set_retry: delay" "2" "${_AB_HTTP_RETRY_DELAY}"
+
+ab::http::set_header "X-Custom" "MyValue"
+_t_true "set_header appends to array" test "${#_AB_HTTP_HEADERS[@]}" -ge 1
+
+ab::http::reset
+_t_eq "reset: timeout to 30" "30" "${_AB_HTTP_TIMEOUT}"
+_t_eq "reset: auth cleared" "" "${_AB_HTTP_AUTH}"
+_t_eq "reset: retry to 0" "0" "${_AB_HTTP_RETRY}"
+_t_eq "reset: headers cleared" "0" "${#_AB_HTTP_HEADERS[@]}"
+
+# ---------------------------------------------------------------------------
+_t_hdr "HTTP GET (live network)"
+
+if command -v curl &>/dev/null || command -v wget &>/dev/null; then
+  ab::http::reset
+  RESPONSE="$(ab::http::get "https://httpbin.org/get" 2>/dev/null)" || RESPONSE=""
+  if [[ -n "${RESPONSE}" ]]; then
+    _t_true "GET: httpbin returns non-empty body" test -n "${RESPONSE}"
+    _t_true "GET: response contains url field" printf '%s' "${RESPONSE}" | grep -q '"url"'
+  else
+    _t_skip "GET: network unavailable or httpbin unreachable"
+  fi
+
+  # Test url_encode in a real query string
+  ENCODED_URL="https://httpbin.org/get?q=$(ab::http::url_encode "hello world")"
+  RESP2="$(ab::http::get "${ENCODED_URL}" 2>/dev/null)" || RESP2=""
+  if [[ -n "${RESP2}" ]]; then
+    _t_true "GET: URL with encoded param returns response" test -n "${RESP2}"
+  else
+    _t_skip "GET: encoded URL — network unavailable"
+  fi
+else
+  _t_skip "GET: no http backend (curl/wget) available"
+fi
+
+# ---------------------------------------------------------------------------
+_t_hdr "HTTP POST (live network)"
+
+if command -v curl &>/dev/null; then
+  ab::http::reset
+  ab::http::set_header "Content-Type" "application/json"
+  POST_RESP="$(ab::http::post "https://httpbin.org/post" '{"test":1}' 2>/dev/null)" || POST_RESP=""
+  if [[ -n "${POST_RESP}" ]]; then
+    _t_true "POST: returns non-empty body" test -n "${POST_RESP}"
+    _t_true "POST: body contains data key" printf '%s' "${POST_RESP}" | grep -q '"data"'
+  else
+    _t_skip "POST: network unavailable or httpbin unreachable"
+  fi
+  ab::http::reset
+else
+  _t_skip "POST: curl not available"
+fi
+
+# ---------------------------------------------------------------------------
+_t_hdr "Download"
+
+if command -v curl &>/dev/null || command -v wget &>/dev/null; then
+  TMPFILE="$(mktemp)"
+  ab::http::download "https://httpbin.org/robots.txt" "${TMPFILE}" 2>/dev/null || true
+  if [[ -s "${TMPFILE}" ]]; then
+    _t_ok "download: file has content"
+  else
+    _t_skip "download: network unavailable"
+  fi
+  rm -f "${TMPFILE}"
+else
+  _t_skip "download: no HTTP backend available"
+fi
+
+# ---------------------------------------------------------------------------
+_t_hdr "Module Registration"
+
+_t_true "http module is loaded" ab::registry::is_loaded "http"
+_t_true "ab::http::get registered" ab::registry::func_registered "ab::http::get"
+_t_true "ab::http::post registered" ab::registry::func_registered "ab::http::post"
+_t_true "ab::http::url_encode registered" ab::registry::func_registered "ab::http::url_encode"
+_t_true "ab::http::url_decode registered" ab::registry::func_registered "ab::http::url_decode"
+_t_true "ab::http::build_query registered" ab::registry::func_registered "ab::http::build_query"
+_t_true "ab::http::download registered" ab::registry::func_registered "ab::http::download"
+_t_true "ab::http::set_header registered" ab::registry::func_registered "ab::http::set_header"
+
+# ---------------------------------------------------------------------------
+printf '\n\033[1;36m── Results ──\033[0m\n'
+printf '  Passed:  %d\n' "${TESTS_PASSED}"
+printf '  Failed:  %d\n' "${TESTS_FAILED}"
+printf '\n'
+
+[[ "${TESTS_FAILED}" -eq 0 ]]

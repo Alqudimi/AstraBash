@@ -1,0 +1,438 @@
+#!/usr/bin/env bash
+# =============================================================================
+# AstraBash — config module
+# =============================================================================
+# Configuration file parsing and management.
+# Supports: .env (KEY=VALUE), .ini ([section] key=value), flat key=value
+#
+# Storage model:
+#   All key/value pairs are kept in the associative array _AB_CONFIG_DATA.
+#   Keys are stored as  "SECTION${_AB_CFG_SEP}KEY"  where SECTION is
+#   "_" for flat / .env files.  The separator (_AB_CFG_SEP) is chosen as
+#   a character that is extremely unlikely to appear in real key names.
+# =============================================================================
+
+[[ -n "${_AB_MODULE_CONFIG_LOADED:-}" ]] && return 0
+readonly _AB_MODULE_CONFIG_LOADED=1
+
+declare -gA _AB_CONFIG_DATA=()
+readonly _AB_CFG_SEP=$'\x1F' # ASCII unit-separator
+readonly _AB_CFG_DEFAULT_SECTION="_"
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+_ab_config_key() {
+  local section="${1}" key="${2}"
+  printf '%s%s%s' "${section}" "${_AB_CFG_SEP}" "${key}"
+}
+
+_ab_config_unquote() {
+  local val="$1"
+  if [[ "${val}" =~ ^\"(.*)\"$ ]]; then
+    val="${BASH_REMATCH[1]}"
+    val="${val//\\\"/\"}"
+    val="${val//\\n/$'\n'}"
+    val="${val//\\t/$'\t'}"
+  elif [[ "${val}" =~ ^\'(.*)\'$ ]]; then
+    val="${BASH_REMATCH[1]}"
+  fi
+  printf '%s' "${val}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::clear [section]
+# Clear all stored config data (optionally only a specific section).
+# ---------------------------------------------------------------------------
+ab::config::clear() {
+  local section="${1:-}"
+  if [[ -n "${section}" ]]; then
+    local k
+    for k in "${!_AB_CONFIG_DATA[@]}"; do
+      [[ "${k}" == "${section}${_AB_CFG_SEP}"* ]] && unset "_AB_CONFIG_DATA[${k}]"
+    done
+  else
+    _AB_CONFIG_DATA=()
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::load FILE
+# Auto-detect format (.env vs .ini) and parse into _AB_CONFIG_DATA.
+# ---------------------------------------------------------------------------
+ab::config::load() {
+  local file="${1:-}"
+  [[ -z "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_MISSING_ARG" "load: FILE required"
+    return 1
+  }
+  [[ ! -f "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_NOT_FOUND" "load: file not found: ${file}"
+    return 1
+  }
+
+  local basename="${file##*/}"
+  local ext="${basename##*.}"
+  local first_content
+  first_content="$(grep -v '^\s*#' "${file}" 2>/dev/null | grep -v '^\s*$' | head -1)" || true
+
+  if [[ "${first_content}" =~ ^\[.*\]$ ]]; then
+    ab::config::load_ini "${file}"
+  elif [[ "${ext}" == "ini" || "${ext}" == "cfg" || "${ext}" == "conf" ]]; then
+    ab::config::load_ini "${file}"
+  else
+    ab::config::load_env "${file}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::load_env FILE
+# Parse a .env style file: KEY=VALUE, # comments, quoted values.
+# ---------------------------------------------------------------------------
+ab::config::load_env() {
+  local file="${1:-}"
+  [[ -z "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_MISSING_ARG" "load_env: FILE required"
+    return 1
+  }
+  [[ ! -f "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_NOT_FOUND" "load_env: file not found: ${file}"
+    return 1
+  }
+
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%%$'\r'}"
+    [[ -z "${line}" ]] && continue
+    [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+    [[ "${line}" =~ ^[[:space:]]*$ ]] && continue
+    [[ "${line}" =~ ^[[:space:]]*export[[:space:]]+ ]] && line="${line#*export }"
+
+    if [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*) ]]; then
+      key="${BASH_REMATCH[1]}"
+      val="${BASH_REMATCH[2]}"
+      val="${val%%[[:space:]]*#*}"
+      val="${val%"${val##*[![:space:]]}"}"
+      val="$(_ab_config_unquote "${val}")"
+      _AB_CONFIG_DATA["$(_ab_config_key "${_AB_CFG_DEFAULT_SECTION}" "${key}")"]="${val}"
+    fi
+  done <"${file}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::load_ini FILE
+# Parse a .ini style file: [section], key=value, # ; comments.
+# ---------------------------------------------------------------------------
+ab::config::load_ini() {
+  local file="${1:-}"
+  [[ -z "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_MISSING_ARG" "load_ini: FILE required"
+    return 1
+  }
+  [[ ! -f "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_NOT_FOUND" "load_ini: file not found: ${file}"
+    return 1
+  }
+
+  local line key val section="${_AB_CFG_DEFAULT_SECTION}"
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%%$'\r'}"
+    line="${line%%[[:space:]]}"
+    [[ -z "${line}" ]] && continue
+    [[ "${line}" =~ ^[[:space:]]*[#\;] ]] && continue
+
+    if [[ "${line}" =~ ^\[([^\]]+)\]$ ]]; then
+      section="${BASH_REMATCH[1]}"
+      continue
+    fi
+
+    if [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_. -]*)[[:space:]]*[=:][[:space:]]*(.*) ]]; then
+      key="${BASH_REMATCH[1]}"
+      key="${key%"${key##*[![:space:]]}"}"
+      val="${BASH_REMATCH[2]}"
+      val="${val%%[[:space:]]*;*}"
+      val="${val%%[[:space:]]*#*}"
+      val="${val%"${val##*[![:space:]]}"}"
+      val="$(_ab_config_unquote "${val}")"
+      _AB_CONFIG_DATA["$(_ab_config_key "${section}" "${key}")"]="${val}"
+    fi
+  done <"${file}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::load_kv FILE [separator]
+# Parse a flat key/value file with an optional separator (default '=').
+# ---------------------------------------------------------------------------
+ab::config::load_kv() {
+  local file="${1:-}" sep="${2:-=}"
+  [[ -z "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_MISSING_ARG" "load_kv: FILE required"
+    return 1
+  }
+  [[ ! -f "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_NOT_FOUND" "load_kv: file not found: ${file}"
+    return 1
+  }
+
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%%$'\r'}"
+    [[ -z "${line}" ]] && continue
+    [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+    key="${line%%${sep}*}"
+    val="${line#*${sep}}"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    [[ -z "${key}" ]] && continue
+    val="$(_ab_config_unquote "${val}")"
+    _AB_CONFIG_DATA["$(_ab_config_key "${_AB_CFG_DEFAULT_SECTION}" "${key}")"]="${val}"
+  done <"${file}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::get KEY [section]
+# Print the value for KEY (optionally in SECTION).
+# Returns 1 if not found.
+# ---------------------------------------------------------------------------
+ab::config::get() {
+  local key="${1:-}" section="${2:-${_AB_CFG_DEFAULT_SECTION}}"
+  [[ -z "${key}" ]] && {
+    ab::error::throw "ERR_CONFIG_MISSING_ARG" "get: KEY required"
+    return 1
+  }
+  local ckey
+  ckey="$(_ab_config_key "${section}" "${key}")"
+  if [[ -v _AB_CONFIG_DATA["${ckey}"] ]]; then
+    printf '%s' "${_AB_CONFIG_DATA["${ckey}"]}"
+    return 0
+  fi
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::set KEY VALUE [section]
+# Store KEY=VALUE (optionally in SECTION).
+# ---------------------------------------------------------------------------
+ab::config::set() {
+  local key="${1:-}" val="${2:-}" section="${3:-${_AB_CFG_DEFAULT_SECTION}}"
+  [[ -z "${key}" ]] && {
+    ab::error::throw "ERR_CONFIG_MISSING_ARG" "set: KEY required"
+    return 1
+  }
+  _AB_CONFIG_DATA["$(_ab_config_key "${section}" "${key}")"]="${val}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::has KEY [section]
+# Return 0 if KEY exists, 1 otherwise.
+# ---------------------------------------------------------------------------
+ab::config::has() {
+  local key="${1:-}" section="${2:-${_AB_CFG_DEFAULT_SECTION}}"
+  [[ -z "${key}" ]] && return 1
+  local ckey
+  ckey="$(_ab_config_key "${section}" "${key}")"
+  [[ -v _AB_CONFIG_DATA["${ckey}"] ]]
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::unset KEY [section]
+# Remove KEY from storage.
+# ---------------------------------------------------------------------------
+ab::config::unset() {
+  local key="${1:-}" section="${2:-${_AB_CFG_DEFAULT_SECTION}}"
+  [[ -z "${key}" ]] && return 0
+  unset "_AB_CONFIG_DATA[$(_ab_config_key "${section}" "${key}")]"
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::keys [section]
+# Print all keys (optionally filtered to SECTION, one per line).
+# ---------------------------------------------------------------------------
+ab::config::keys() {
+  local section="${1:-}"
+  local k raw_key
+  for k in "${!_AB_CONFIG_DATA[@]}"; do
+    if [[ -n "${section}" ]]; then
+      [[ "${k}" == "${section}${_AB_CFG_SEP}"* ]] || continue
+      raw_key="${k#*${_AB_CFG_SEP}}"
+    else
+      raw_key="${k#*${_AB_CFG_SEP}}"
+    fi
+    printf '%s\n' "${raw_key}"
+  done | sort
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::sections
+# Print all section names (one per line), excluding default flat section.
+# ---------------------------------------------------------------------------
+ab::config::sections() {
+  local k seen=""
+  for k in "${!_AB_CONFIG_DATA[@]}"; do
+    local sec="${k%%${_AB_CFG_SEP}*}"
+    [[ "${sec}" == "${_AB_CFG_DEFAULT_SECTION}" ]] && continue
+    if [[ "${seen}" != *$'\n'"${sec}"$'\n'* ]]; then
+      seen="${seen}"$'\n'"${sec}"$'\n'
+      printf '%s\n' "${sec}"
+    fi
+  done | sort
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::count [section]
+# Print the number of keys stored (optionally in SECTION).
+# ---------------------------------------------------------------------------
+ab::config::count() {
+  local section="${1:-}"
+  local n=0 k
+  for k in "${!_AB_CONFIG_DATA[@]}"; do
+    if [[ -n "${section}" ]]; then
+      [[ "${k}" == "${section}${_AB_CFG_SEP}"* ]] && n=$((n + 1))
+    else
+      n=$((n + 1))
+    fi
+  done
+  printf '%d' "${n}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::dump [section]
+# Print all KEY=VALUE pairs (optionally in SECTION).
+# ---------------------------------------------------------------------------
+ab::config::dump() {
+  local section="${1:-}"
+  local k raw_key
+  for k in "${!_AB_CONFIG_DATA[@]}"; do
+    if [[ -n "${section}" ]]; then
+      [[ "${k}" == "${section}${_AB_CFG_SEP}"* ]] || continue
+    fi
+    raw_key="${k#*${_AB_CFG_SEP}}"
+    printf '%s=%s\n' "${raw_key}" "${_AB_CONFIG_DATA[${k}]}"
+  done | sort
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::export [section] [prefix]
+# Export all config keys as environment variables (optionally with PREFIX_).
+# ---------------------------------------------------------------------------
+ab::config::export() {
+  local section="${1:-}" prefix="${2:-}"
+  local k raw_key val
+  for k in "${!_AB_CONFIG_DATA[@]}"; do
+    if [[ -n "${section}" ]]; then
+      [[ "${k}" == "${section}${_AB_CFG_SEP}"* ]] || continue
+    fi
+    raw_key="${k#*${_AB_CFG_SEP}}"
+    val="${_AB_CONFIG_DATA[${k}]}"
+    local export_key="${prefix}${raw_key}"
+    export "${export_key}=${val}"
+  done
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::merge SOURCE_SECTION TARGET_SECTION
+# Copy all keys from SOURCE_SECTION into TARGET_SECTION (overwriting on clash).
+# ---------------------------------------------------------------------------
+ab::config::merge() {
+  local src="${1:-${_AB_CFG_DEFAULT_SECTION}}" dst="${2:-${_AB_CFG_DEFAULT_SECTION}}"
+  local k raw_key
+  for k in "${!_AB_CONFIG_DATA[@]}"; do
+    [[ "${k}" == "${src}${_AB_CFG_SEP}"* ]] || continue
+    raw_key="${k#*${_AB_CFG_SEP}}"
+    _AB_CONFIG_DATA["$(_ab_config_key "${dst}" "${raw_key}")"]="${_AB_CONFIG_DATA[${k}]}"
+  done
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::write_env FILE [section]
+# Write all keys (optionally in SECTION) back to FILE in .env format.
+# ---------------------------------------------------------------------------
+ab::config::write_env() {
+  local file="${1:-}" section="${2:-}"
+  [[ -z "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_MISSING_ARG" "write_env: FILE required"
+    return 1
+  }
+
+  local tmp_out="" k raw_key val
+  for k in "${!_AB_CONFIG_DATA[@]}"; do
+    if [[ -n "${section}" ]]; then
+      [[ "${k}" == "${section}${_AB_CFG_SEP}"* ]] || continue
+    fi
+    raw_key="${k#*${_AB_CFG_SEP}}"
+    val="${_AB_CONFIG_DATA[${k}]}"
+    if [[ "${val}" =~ [[:space:]] || "${val}" =~ [\"\'\`\$\\] ]]; then
+      val="\"${val//\"/\\\"}\""
+    fi
+    tmp_out="${tmp_out}${raw_key}=${val}"$'\n'
+  done
+
+  printf '%s' "${tmp_out}" | sort >"${file}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::write_ini FILE
+# Write all keys back to FILE in .ini format, grouped by section.
+# ---------------------------------------------------------------------------
+ab::config::write_ini() {
+  local file="${1:-}"
+  [[ -z "${file}" ]] && {
+    ab::error::throw "ERR_CONFIG_MISSING_ARG" "write_ini: FILE required"
+    return 1
+  }
+
+  local output="" k raw_key val sec current_sec=""
+
+  local -a sorted_sections=()
+  while IFS= read -r sec; do
+    sorted_sections+=("${sec}")
+  done < <(ab::config::sections)
+
+  local flat_output=""
+  for k in "${!_AB_CONFIG_DATA[@]}"; do
+    [[ "${k}" == "${_AB_CFG_DEFAULT_SECTION}${_AB_CFG_SEP}"* ]] || continue
+    raw_key="${k#*${_AB_CFG_SEP}}"
+    val="${_AB_CONFIG_DATA[${k}]}"
+    flat_output="${flat_output}${raw_key} = ${val}"$'\n'
+  done
+
+  if [[ -n "${flat_output}" ]]; then
+    output="${output}${flat_output}"$'\n'
+  fi
+
+  for sec in "${sorted_sections[@]}"; do
+    output="${output}[${sec}]"$'\n'
+    for k in "${!_AB_CONFIG_DATA[@]}"; do
+      [[ "${k}" == "${sec}${_AB_CFG_SEP}"* ]] || continue
+      raw_key="${k#*${_AB_CFG_SEP}}"
+      val="${_AB_CONFIG_DATA[${k}]}"
+      output="${output}${raw_key} = ${val}"$'\n'
+    done
+    output="${output}"$'\n'
+  done
+
+  printf '%s' "${output}" >"${file}"
+}
+
+# ---------------------------------------------------------------------------
+# ab::config::from_env [prefix]
+# Load environment variables (optionally filtered by PREFIX) into config.
+# Keys are stored without the prefix in the default section.
+# ---------------------------------------------------------------------------
+ab::config::from_env() {
+  local prefix="${1:-}"
+  local var key
+  while IFS= read -r var; do
+    [[ -z "${var}" ]] && continue
+    [[ "${var}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    if [[ -n "${prefix}" ]]; then
+      [[ "${var}" == "${prefix}"* ]] || continue
+      key="${var#"${prefix}"}"
+    else
+      key="${var}"
+    fi
+    [[ -z "${key}" ]] && continue
+    _AB_CONFIG_DATA["$(_ab_config_key "${_AB_CFG_DEFAULT_SECTION}" "${key}")"]="${!var}"
+  done < <(compgen -e 2>/dev/null || env | grep -o '^[A-Za-z_][A-Za-z0-9_]*')
+}

@@ -1,0 +1,97 @@
+.TH AB-NEW 1 "2026-05-28" "AstraBash 2.3.0" "AstraBash CLI Reference"
+.SH NAME
+ab\-new \- scaffold new AstraBash components
+.SH SYNOPSIS
+.B ab new
+\fITYPE\fR \fINAME\fR [\fIOPTIONS\fR]
+.SH DESCRIPTION
+Scaffold new AstraBash components from templates. Creates the required
+directory structure and starter files for modules, plugins, and scripts.
+.SH TYPES
+.TP
+.B module \fINAME\fR
+Scaffold a new module in \fImodules/<NAME>/\fR. Creates:
+.RS
+.IP \(bu 4
+\fImodules/<NAME>/<NAME>.sh\fR \- implementation with load guard
+.IP \(bu 4
+\fImodules/<NAME>/manifest.sh\fR \- manifest template
+.IP \(bu 4
+\fItests/modules/test_<NAME>.sh\fR \- test file template
+.RE
+.TP
+.B plugin \fINAME\fR
+Scaffold a new plugin in \fIplugins/<NAME>/\fR. Creates:
+.RS
+.IP \(bu 4
+\fIplugins/<NAME>/plugin.sh\fR \- with both lifecycle hooks
+.IP \(bu 4
+\fIplugins/<NAME>/plugin.manifest\fR \- manifest template
+.RE
+.TP
+.B script \fINAME\fR
+Scaffold a standalone AstraBash script. Creates:
+.RS
+.IP \(bu 4
+\fI<NAME>.sh\fR \- with shebang, strict mode, source, and sample imports
+.RE
+.SH OPTIONS
+.TP
+.B \-\-description TEXT
+Set the description field in the generated manifest.
+.TP
+.B \-\-author TEXT
+Set the author field (defaults to git config user.name).
+.TP
+.B \-\-deps MODULE,...
+Set the \fBAB_MODULE_DEPS\fR list (comma-separated).
+.TP
+.B \-\-tags TAG,...
+Set the \fBAB_MODULE_TAGS\fR list (comma-separated).
+.TP
+.B \-\-lazy 0|1
+Set \fBAB_MODULE_LAZY\fR (default: 1).
+.TP
+.B \-\-yes
+Non-interactive, accept all defaults.
+.TP
+.B \-\-dry\-run
+Print what would be created without creating it.
+.SH EXAMPLES
+Create a new module named "mytools":
+.PP
+.nf
+    ab new module mytools \\
+        --description "My custom tools" \\
+        --deps log,str \\
+        --tags utility,devops
+.fi
+.PP
+Create a new plugin:
+.PP
+.nf
+    ab new plugin metrics --description "Runtime metrics collector"
+.fi
+.PP
+Scaffold a new script:
+.PP
+.nf
+    ab new script deploy.sh
+.fi
+.PP
+Preview what would be created:
+.PP
+.nf
+    ab new module mytools --dry-run
+.fi
+.SH POST-CREATION STEPS
+After creating a module, run:
+.PP
+.nf
+    bash bin/ab generate    # rebuild autoload map
+    bash tests/modules/test_<NAME>.sh  # run generated test
+    make qa                 # full QA pipeline
+.fi
+.SH SEE ALSO
+.BR ab (1),
+.BR astrabash (7)

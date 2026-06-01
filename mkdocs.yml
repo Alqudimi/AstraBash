@@ -1,0 +1,229 @@
+site_name: AstraBash
+site_description: Production-grade modular runtime framework for Bash and Zsh
+site_author: Abdulaziz Alqudimi
+site_url: https://alqudimi.github.io/AstraBash/
+repo_url: https://github.com/Alqudimi/AstraBash
+repo_name: Alqudimi/AstraBash
+edit_uri: edit/main/docs/
+
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  language: en
+  palette:
+    - scheme: default
+      primary: deep purple
+      accent: purple
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: deep purple
+      accent: purple
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  font:
+    text: Inter
+    code: JetBrains Mono
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.expand
+    - navigation.path
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - search.share
+    - search.suggest
+    - toc.follow
+    - content.action.edit
+    - content.action.view
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+  icon:
+    repo: fontawesome/brands/github
+    edit: material/pencil
+    view: material/eye
+
+plugins:
+  - search:
+      lang: en
+  - minify:
+      minify_html: true
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - meta
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.betterem
+  - pymdownx.caret
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:materialx.emoji.twemoji
+      emoji_generator: !!python/name:materialx.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.magiclink:
+      repo_url_shorthand: true
+      user: Alqudimi
+      repo: AstraBash
+  - pymdownx.mark
+  - pymdownx.smartsymbols
+  - pymdownx.snippets:
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.tilde
+
+extra:
+  version:
+    provider: mike
+    default: stable
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/Alqudimi/AstraBash
+      name: AstraBash on GitHub
+  analytics:
+    feedback:
+      title: Was this page helpful?
+      ratings:
+        - icon: material/thumb-up-outline
+          name: This page was helpful
+          data: 1
+          note: Thanks for your feedback!
+        - icon: material/thumb-down-outline
+          name: This page could be improved
+          data: 0
+          note: Thanks for your feedback!
+
+nav:
+  - Home: index.md
+  - Getting Started:
+    - Quick Start: ../QUICKSTART.md
+    - Installation: ../INSTALL.md
+    - Tutorials:
+      - 1. Hello AstraBash: tutorials/01-hello-astrabash.md
+      - 2. Module System: tutorials/02-module-system.md
+      - 3. Async Tasks: tutorials/03-async-tasks.md
+      - 4. Concurrency: tutorials/04-concurrency.md
+      - 5. Plugin Development: tutorials/05-plugin-development.md
+      - 6. Contributing: tutorials/06-contributing.md
+  - API Reference:
+    - All Modules: api/index.md
+    - Runtime API:
+      - Lock: api/modules/lock.md
+      - Task: api/modules/task.md
+      - Mutex: api/modules/mutex.md
+    - Text:
+      - str: api/modules/str.md
+      - fmt: api/modules/fmt.md
+      - template: api/modules/template.md
+      - format: api/modules/format.md
+      - color: api/modules/color.md
+      - ansi: api/modules/ansi.md
+    - Data:
+      - arr: api/modules/arr.md
+      - math: api/modules/math.md
+      - json: api/modules/json.md
+      - crypto: api/modules/crypto.md
+      - uuid: api/modules/uuid.md
+    - I/O:
+      - log: api/index.md
+      - file: api/modules/file.md
+      - path: api/modules/path.md
+      - env: api/modules/env.md
+      - dotenv: api/modules/dotenv.md
+      - ini: api/modules/ini.md
+    - System:
+      - os: api/modules/os.md
+      - sys: api/modules/sys.md
+      - proc: api/modules/proc.md
+      - net: api/modules/net.md
+    - Network:
+      - http: api/modules/http.md
+      - url: api/modules/url.md
+    - DevOps:
+      - docker: api/modules/docker.md
+      - git: api/modules/git.md
+      - retry: api/modules/retry.md
+    - CLI:
+      - cli: api/modules/cli.md
+      - prompt: api/modules/prompt.md
+      - spinner: api/modules/spinner.md
+      - progress: api/modules/progress.md
+      - table: api/modules/table.md
+      - ui: api/modules/ui.md
+    - Validation:
+      - validate: api/modules/validate.md
+      - assert: api/modules/assert.md
+      - semver: api/modules/semver.md
+      - schema: api/modules/schema.md
+    - Config:
+      - config: api/modules/config.md
+      - time: api/modules/time.md
+    - Notifications:
+      - notify: api/modules/notify.md
+      - clipboard: api/modules/clipboard.md
+    - Advanced:
+      - pipeline: api/modules/pipeline.md
+      - queue: api/modules/queue.md
+      - watch: api/modules/watch.md
+      - bench: api/modules/bench.md
+  - Architecture:
+    - Overview: architecture/overview.md
+    - Boot Sequence: runtime/boot-sequence.md
+    - Runtime Kernel: internals/runtime-kernel.md
+    - Event System: internals/event-system.md
+    - Module System: module-system/overview.md
+    - Plugin System: plugin-system/creating-plugins.md
+  - Performance:
+    - Guide: performance/index.md
+  - Developer Guide:
+    - Creating Modules: module-system/creating-modules.md
+    - Creating Plugins: plugin-system/creating-plugins.md
+    - Testing Guide: testing/guide.md
+    - Documentation: contributor-guide/documentation.md
+    - Contributing: contributor-guide/index.md
+  - Cookbook:
+    - Overview: cookbook/index.md
+    - CI/CD Pipelines: cookbook/ci-cd-pipelines.md
+    - Data Processing: cookbook/data-processing.md
+  - Examples:
+    - Parallel Processing: examples/parallel-processing.md
+    - Deployment Scripts: examples/deployment-scripts.md
+    - System Administration: examples/system-administration.md
+  - Reference:
+    - Environment Variables: reference/environment-variables.md
+    - Exit Codes: reference/exit-codes.md
+    - Error Codes: reference/error-codes.md
+    - Naming Conventions: reference/naming-conventions.md
+    - Migration Guide: ../wiki/Migration-Guide.md
+    - Compatibility Matrix: ../wiki/Compatibility-Matrix.md
+    - Changelog: ../CHANGELOG.md

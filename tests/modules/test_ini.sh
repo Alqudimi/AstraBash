@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Tests: ini module
+# =============================================================================
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AB_ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+
+_PASS=0
+_FAIL=0
+_ok() {
+  printf "\033[0;32m  ✔ %s\033[0m\n" "$*"
+  _PASS=$((_PASS + 1))
+}
+_fail() {
+  printf "\033[0;31m  ✖ %s\033[0m\n" "$*"
+  _FAIL=$((_FAIL + 1))
+}
+_sect() { printf "\n\033[1;36m── %s ──\033[0m\n" "$*"; }
+
+AB_BOOT_MODE=minimal source "${AB_ROOT_DIR}/astrabash.sh"
+source "${AB_ROOT_DIR}/modules/ini/ini.sh"
+
+# Create a temporary INI file for testing
+_INI_TMP="$(mktemp /tmp/test_ab_ini.XXXXXX.ini)"
+cat >"${_INI_TMP}" <<'INIEOF'
+; AstraBash test INI file
+[database]
+host = localhost
+port = 5432
+name = mydb
+password = s3cr3t
+
+[server]
+host = 0.0.0.0
+port = 8080
+debug = true
+
+# Global key (no section)
+version = 1.0.0
+INIEOF
+
+_sect "INI: load file"
+ab::ini::load "test" "${_INI_TMP}"
+_ok "load completed without error"
+
+_sect "INI: get values"
+host="$(ab::ini::get "test" "database" "host")"
+[[ "${host}" == "localhost" ]] && _ok "get database.host = localhost" || _fail "get failed: ${host}"
+
+port="$(ab::ini::get "test" "database" "port")"
+[[ "${port}" == "5432" ]] && _ok "get database.port = 5432" || _fail "get failed: ${port}"
+
+name="$(ab::ini::get "test" "database" "name")"
+[[ "${name}" == "mydb" ]] && _ok "get database.name = mydb" || _fail "get failed: ${name}"
+
+server_port="$(ab::ini::get "test" "server" "port")"
+[[ "${server_port}" == "8080" ]] && _ok "get server.port = 8080" || _fail "get failed: ${server_port}"
+
+_sect "INI: default values"
+missing="$(ab::ini::get "test" "database" "missing_key" "default_val")"
+[[ "${missing}" == "default_val" ]] && _ok "get missing key returns default" || _fail "default failed: ${missing}"
+
+_sect "INI: has / is_set"
+ab::ini::has "test" "database" "host" && _ok "has returns true for existing key" || _fail "has failed for existing key"
+ab::ini::has "test" "database" "nonexistent" && _fail "has should return false for missing key" || _ok "has correctly returns false for missing key"
+
+_sect "INI: list sections"
+sections="$(ab::ini::list_sections "test")"
+[[ "${sections}" == *"database"* ]] && _ok "list_sections includes database" || _fail "list_sections missing database"
+[[ "${sections}" == *"server"* ]] && _ok "list_sections includes server" || _fail "list_sections missing server"
+
+_sect "INI: list keys"
+keys="$(ab::ini::list_keys "test" "database")"
+[[ "${keys}" == *"host"* ]] && _ok "list_keys includes host" || _fail "list_keys missing host"
+[[ "${keys}" == *"port"* ]] && _ok "list_keys includes port" || _fail "list_keys missing port"
+
+_sect "INI: set and get new value"
+ab::ini::set "test" "database" "ssl" "true"
+ssl="$(ab::ini::get "test" "database" "ssl")"
+[[ "${ssl}" == "true" ]] && _ok "set+get new key works" || _fail "set+get failed: ${ssl}"
+
+ab::ini::set "test" "database" "port" "5433"
+new_port="$(ab::ini::get "test" "database" "port")"
+[[ "${new_port}" == "5433" ]] && _ok "set updates existing key" || _fail "set update failed: ${new_port}"
+
+_sect "INI: save to file"
+_SAVE_TMP="$(mktemp /tmp/test_ab_ini_save.XXXXXX.ini)"
+ab::ini::save "test" "${_SAVE_TMP}"
+[[ -f "${_SAVE_TMP}" ]] && _ok "save creates file" || _fail "save failed: no file"
+[[ -s "${_SAVE_TMP}" ]] && _ok "saved file is non-empty" || _fail "saved file is empty"
+rm -f "${_SAVE_TMP}"
+
+_sect "INI: dump"
+dump_out="$(ab::ini::dump "test")"
+[[ "${dump_out}" == *"[database]"* ]] && _ok "dump shows [database] section" || _fail "dump missing database section"
+
+_sect "INI: to_json"
+json_out="$(ab::ini::to_json "test")"
+[[ "${json_out}" == *'"database"'* ]] && _ok "to_json includes database key" || _fail "to_json missing database"
+[[ "${json_out}" == *'"host"'* ]] && _ok "to_json includes host field" || _fail "to_json missing host"
+
+_sect "INI: unset key"
+ab::ini::set "test" "server" "temp_key" "temp_val"
+ab::ini::unset "test" "server" "temp_key"
+unset_val="$(ab::ini::get "test" "server" "temp_key" "")"
+[[ -z "${unset_val}" ]] && _ok "unset removes key" || _fail "unset failed: ${unset_val}"
+
+_sect "INI: merge"
+ab::ini::set "src" "extra" "new_key" "new_val"
+ab::ini::merge "test" "src"
+merged="$(ab::ini::get "test" "extra" "new_key")"
+[[ "${merged}" == "new_val" ]] && _ok "merge copies keys from src to dest" || _fail "merge failed: ${merged}"
+
+# Cleanup
+rm -f "${_INI_TMP}"
+
+printf "\n  Tests: %d passed, %d failed\n\n" "${_PASS}" "${_FAIL}"
+exit $((_FAIL > 0 ? 1 : 0))

@@ -1,0 +1,138 @@
+.TH ASTRABASH-MODULES 7 "2026-05-28" "AstraBash 2.3.0" "AstraBash Module Reference"
+.SH NAME
+astrabash-modules \- AstraBash standard library module reference
+.SH DESCRIPTION
+AstraBash provides 29+ standard library modules. This page summarizes
+all modules by category. For full API documentation, see
+the HTML docs or \fBab inspect \fIMODULE\fR.
+.SH TEXT AND FORMAT
+.TP
+.B str
+String manipulation: trim, upper, lower, length, contains, starts_with, ends_with,
+replace, replace_all, split, repeat, pad_left, pad_right, strip_ansi.
+.TP
+.B fmt
+Terminal formatting: align, table, banner, hr.
+.TP
+.B format
+Human-readable formats: bytes, duration_s, duration_ms, number, percent, truncate,
+pad_left, pad_right, pad_center, table, banner, hr.
+.TP
+.B template
+Mustache-style template rendering: render, escape_html, slug.
+.TP
+.B color
+ANSI colors: red, green, blue, yellow, cyan, magenta, bold, dim, italic,
+underline, reset, strip.
+.TP
+.B ansi
+Raw ANSI sequences: cursor_up, cursor_down, cursor_col, erase_line, erase_screen,
+save, restore, style.
+.SH DATA STRUCTURES
+.TP
+.B arr
+Array operations: push, pop, get, length, each, map, filter, contains, index_of,
+sort, reverse, unique, join, slice.
+.TP
+.B math
+Integer arithmetic: add, sub, mul, div, mod, max, min, abs, clamp, pow,
+is_even, is_odd.
+.TP
+.B json
+JSON handling: get, set, array, object, parse (requires jq or python3).
+.TP
+.B store
+Key-value persistence with TTL: set, get, has, delete, list, dump, flush.
+.SH I/O AND SYSTEM
+.TP
+.B log
+Structured logging: debug, info, success, warn, error, fatal, section, set_level.
+.TP
+.B file
+File operations: read, write, append, exists, size, is_dir, is_file, watch,
+copy, move, delete, make_dir.
+.TP
+.B path
+Path manipulation: join, dirname, basename, expand, relative, is_absolute,
+normalize.
+.TP
+.B env
+Environment variables: require, default, export_all, load_file, is_set.
+.TP
+.B os
+OS detection: is_linux, is_macos, is_bsd, is_ci, distro, arch, kernel_version.
+.SH ASYNC AND CONCURRENCY
+.TP
+.B task
+Async task engine: run_async, wait, is_running, is_done, is_failed, status,
+output, exit_code, cancel, cancel_all, cleanup, run_parallel, run_pool,
+set_max_jobs, map, filter, reduce.
+.TP
+.B mutex
+Named mutexes: acquire, release, try_acquire, with, with_timeout, is_held,
+owner, list, release_all.
+.TP
+.B retry
+Retry with backoff: run, with_timeout, exponential.
+.SH DEVELOPER TOOLS
+.TP
+.B assert
+Test assertions: equals, not_equals, contains, matches, exits_0, exits_non0,
+file_exists, dir_exists, bail.
+.TP
+.B cli
+CLI argument parsing: parse, flag, option, positional, usage, error.
+.TP
+.B time
+Time and date: now, format, elapsed, sleep_until, timestamp, from_epoch.
+.TP
+.B crypto
+Cryptographic functions: sha256, sha512, md5, hmac, base64_encode, base64_decode,
+random_hex.
+.SH DEVOPS
+.TP
+.B http
+HTTP client: get, post, put, delete, download, status_code, upload.
+.TP
+.B git
+Git operations: status, branch, commit, tag, log, diff, is_clean, staged,
+unstaged.
+.TP
+.B docker
+Docker operations: build, run, push, pull, images, containers, stop, rm, exec.
+.TP
+.B notify
+Desktop notifications: send, info, success, warn, error, available, backend.
+.TP
+.B clipboard
+Clipboard: copy, paste, copy_file, clear, available, backend.
+.SH LOCK SUBSYSTEM
+The following functions are available without \fBab::import\fR:
+.TP
+.B ab::lock::acquire NAME [TIMEOUT] [POLL]
+.TP
+.B ab::lock::release NAME
+.TP
+.B ab::lock::is_locked NAME
+.TP
+.B ab::lock::owner NAME
+.TP
+.B ab::lock::with NAME CMD [ARGS...]
+.TP
+.B ab::lock::with_timeout NAME TIMEOUT CMD [ARGS...]
+.TP
+.B ab::lock::cleanup
+.TP
+.B ab::lock::list
+.SH IMPORT SYNTAX
+.nf
+    ab::import <module>                # single module
+    ab::import log str math task       # multiple at once
+    ab::require <module>               # fatal if not found
+.fi
+.SH SEE ALSO
+.BR ab (1),
+.BR astrabash (7),
+.BR ab-inspect (1)
+.PP
+Full API documentation: https://github.com/Alqudimi/AstraBash/tree/main/docs/api

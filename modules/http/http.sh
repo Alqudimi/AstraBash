@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# =============================================================================
+# AstraBash Module: http — HTTP Client
+# =============================================================================
+# Capability-aware HTTP client. Automatically selects curl or wget.
+# Supports headers, auth, timeouts, retry, download, upload.
+# =============================================================================
+
+[[ -n "${_AB_MOD_HTTP_LOADED:-}" ]] && return 0
+readonly _AB_MOD_HTTP_LOADED=1
+
+# ---------------------------------------------------------------------------
+# Per-session configuration (reset with ab::http::reset)
+# ---------------------------------------------------------------------------
+_AB_HTTP_HEADERS=()
+_AB_HTTP_AUTH=""
+_AB_HTTP_TIMEOUT=30
+_AB_HTTP_RETRY=0
+_AB_HTTP_RETRY_DELAY=1
+_AB_HTTP_USER_AGENT="AstraBash/${AB_VERSION:-2.0.0}"
+_AB_HTTP_FOLLOW_REDIRECTS=1
+_AB_HTTP_VERBOSE=0
+_AB_HTTP_LAST_STATUS=0
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+
+ab::http::set_header() { _AB_HTTP_HEADERS+=("$1: $2"); }
+ab::http::set_auth() { _AB_HTTP_AUTH="$1"; }
+ab::http::set_timeout() { _AB_HTTP_TIMEOUT="$1"; }
+ab::http::set_retry() {
+  _AB_HTTP_RETRY="$1"
+  _AB_HTTP_RETRY_DELAY="${2:-1}"
+}
+ab::http::set_user_agent() { _AB_HTTP_USER_AGENT="$1"; }
+
+ab::http::reset() {
+  _AB_HTTP_HEADERS=()
+  _AB_HTTP_AUTH=""
+  _AB_HTTP_TIMEOUT=30
+  _AB_HTTP_RETRY=0
+  _AB_HTTP_RETRY_DELAY=1
+  _AB_HTTP_USER_AGENT="AstraBash/${AB_VERSION:-2.0.0}"
+  _AB_HTTP_FOLLOW_REDIRECTS=1
+  _AB_HTTP_VERBOSE=0
+}
+
+ab::http::status_code() { printf '%d' "${_AB_HTTP_LAST_STATUS}"; }
+ab::http::response_headers() { printf '%s' "${_AB_HTTP_LAST_HEADERS:-}"; }
+
+# ---------------------------------------------------------------------------
+# Internal: build curl/wget command arrays
+# ---------------------------------------------------------------------------
+
+_ab_http_do() {
+  local method="$1" url="$2" data="$3"
+  local backend
+  backend="$(ab::capability::get "http" 2>/dev/null)" || {
+    ab::error::throw "${AB_ERR_UNSUPPORTED}" "No HTTP backend available"
+    return 1
+  }
+
+  local attempt=0 max_attempts=$((_AB_HTTP_RETRY + 1)) rc=0
+
+  while ((attempt < max_attempts)); do
+    case "${backend}" in
+      curl)
+        _ab_http_curl "${method}" "${url}" "${data}"
+        rc=$?
+        ;;
+      wget)
+        _ab_http_wget "${method}" "${url}" "${data}"
+        rc=$?
+        ;;
+      python3 | python)
+        _ab_http_python "${method}" "${url}" "${data}" "${backend}"
+        rc=$?
+        ;;
+      *)
+        ab::error::throw "${AB_ERR_UNSUPPORTED}" "Unsupported HTTP backend: ${backend}"
+        return 1
+        ;;
+    esac
+
+    [[ "${rc}" == "0" ]] && return 0
+    attempt=$((attempt + 1))
+    if ((attempt < max_attempts)); then
+      sleep "${_AB_HTTP_RETRY_DELAY}"
+    fi
+  done
+
+  ab::error::throw "${AB_ERR_HTTP_ERROR}" "HTTP ${method} failed after ${max_attempts} attempt(s): ${url}"
+  return "${rc}"
+}
+
+_ab_http_curl() {
+  local method="$1" url="$2" data="$3"
+  local args=()
+  args+=(-s -o /dev/stdout -w "\n__STATUS__%{http_code}__")
+  args+=(-X "${method}")
+  args+=(-A "${_AB_HTTP_USER_AGENT}")
+  args+=(--connect-timeout "${_AB_HTTP_TIMEOUT}")
+  args+=(--max-time $((_AB_HTTP_TIMEOUT * 3)))
+  [[ "${_AB_HTTP_FOLLOW_REDIRECTS}" == "1" ]] && args+=(-L)
+  [[ "${_AB_HTTP_VERBOSE}" == "1" ]] && args+=(-v)
+  [[ -n "${_AB_HTTP_AUTH}" ]] && args+=(-u "${_AB_HTTP_AUTH}")
+
+  local hdr
+  for hdr in "${_AB_HTTP_HEADERS[@]:-}"; do
+    args+=(-H "${hdr}")
+  done
+
+  [[ -n "${data}" ]] && args+=(--data-raw "${data}")
+
+  local raw
+  raw="$(curl "${args[@]}" "${url}" 2>/dev/null)"
+  local status="${raw##*__STATUS__}"
+  status="${status%%__}"
+  _AB_HTTP_LAST_STATUS="${status}"
+  printf '%s' "${raw%%$'\n'__STATUS__*}"
+}
+
+_ab_http_wget() {
+  local method="$1" url="$2" data="$3"
+  local args=()
+  args+=(--quiet -O -)
+  args+=(--method="${method}")
+  args+=(--timeout="${_AB_HTTP_TIMEOUT}")
+  args+=(--user-agent="${_AB_HTTP_USER_AGENT}")
+  [[ -n "${_AB_HTTP_AUTH}" ]] && args+=(--user="${_AB_HTTP_AUTH%%:*}" --password="${_AB_HTTP_AUTH##*:}")
+  [[ -n "${data}" ]] && args+=(--body-data="${data}")
+
+  local hdr
+  for hdr in "${_AB_HTTP_HEADERS[@]:-}"; do
+    args+=(--header="${hdr}")
+  done
+
+  wget "${args[@]}" "${url}" 2>/dev/null
+  _AB_HTTP_LAST_STATUS=$?
+}
+
+_ab_http_python() {
+  local method="$1" url="$2" data="$3" py="${4:-python3}"
+  "${py}" - <<PYEOF 2>/dev/null
+import urllib.request, urllib.error, json, sys
+req = urllib.request.Request("${url}", method="${method}")
+req.add_header("User-Agent", "${_AB_HTTP_USER_AGENT}")
+try:
+    with urllib.request.urlopen(req, timeout=${_AB_HTTP_TIMEOUT}) as resp:
+        print(resp.read().decode('utf-8', errors='replace'))
+except urllib.error.HTTPError as e:
+    print(e.read().decode('utf-8', errors='replace'))
+    sys.exit(1)
+PYEOF
+}
+
+# ---------------------------------------------------------------------------
+# Public HTTP methods
+# ---------------------------------------------------------------------------
+
+ab::http::get() { _ab_http_do "GET" "$1" ""; }
+ab::http::delete() { _ab_http_do "DELETE" "$1" ""; }
+ab::http::head() { _ab_http_do "HEAD" "$1" ""; }
+ab::http::post() { _ab_http_do "POST" "$1" "${2:-}"; }
+ab::http::put() { _ab_http_do "PUT" "$1" "${2:-}"; }
+ab::http::patch() { _ab_http_do "PATCH" "$1" "${2:-}"; }
+
+# Download file to path
+ab::http::download() {
+  local url="$1" dest="$2"
+  local backend
+  backend="$(ab::capability::get "http" 2>/dev/null)"
+  mkdir -p "$(dirname "${dest}")" 2>/dev/null
+  case "${backend}" in
+    curl) curl -fsSL --connect-timeout "${_AB_HTTP_TIMEOUT}" -o "${dest}" "${url}" ;;
+    wget) wget -q -O "${dest}" "${url}" ;;
+    *) ab::http::get "${url}" >"${dest}" ;;
+  esac
+}
+
+# Upload file via POST multipart
+ab::http::upload() {
+  local url="$1" file="$2" field="${3:-file}"
+  ab::error::require_cmd "curl"
+  curl -fsSL -F "${field}=@${file}" "${url}"
+}
+
+# ---------------------------------------------------------------------------
+# URL utilities (pure shell — zero subprocess)
+# ---------------------------------------------------------------------------
+
+ab::http::url_encode() {
+  local str="$1" encoded="" i char
+  for ((i = 0; i < ${#str}; i++)); do
+    char="${str:$i:1}"
+    case "${char}" in
+      [a-zA-Z0-9._~-]) encoded+="${char}" ;;
+      *) encoded+="$(printf '%%%02X' "'${char}")" ;;
+    esac
+  done
+  printf '%s' "${encoded}"
+}
+
+ab::http::url_decode() {
+  local str="${1//+/ }"
+  printf '%b' "${str//%/\\x}"
+}
+
+ab::http::build_query() {
+  local result="" kv
+  for kv in "$@"; do
+    local k="${kv%%=*}" v="${kv#*=}"
+    local ev
+    ev="$(ab::http::url_encode "${v}")"
+    [[ -n "${result}" ]] && result+="&"
+    result+="${k}=${ev}"
+  done
+  printf '%s' "${result}"
+}

@@ -1,0 +1,183 @@
+.TH AB 1 "2026-05-28" "AstraBash 2.3.0" "AstraBash CLI Reference"
+.SH NAME
+ab \- AstraBash command-line interface
+.SH SYNOPSIS
+.B ab
+[\fICOMMAND\fR] [\fIOPTIONS\fR] [\fIARGS\fR]
+.SH DESCRIPTION
+.B ab
+is the command-line toolchain for the AstraBash runtime framework. It provides
+build utilities, module management, diagnostics, and development tools for
+AstraBash-based projects.
+.SH COMMANDS
+.SS Project Commands
+.TP
+.B ab init [\fIPROJECT_NAME\fR]
+Initialize a new AstraBash project in the current directory. Creates a starter
+script, module directory, and .gitignore.
+.TP
+.B ab generate
+Regenerate the module discovery files (\fIgenerated/autoload.map\fR and
+\fIgenerated/manifests.cache\fR). Run this after adding, removing, or
+renaming modules.
+.TP
+.B ab build
+Build the project (validates all modules, runs static analysis, generates
+discovery files).
+.TP
+.B ab bundle [\fIOUTPUT\fR]
+Create a self-contained bundle of the runtime and selected modules. Output
+defaults to \fIdist/astrabash-bundle.sh\fR.
+.SS Module Commands
+.TP
+.B ab list [\fITAG\fR]
+List all available modules. Optionally filter by tag (e.g., \fItext\fR,
+\fIasync\fR, \fIdevops\fR).
+.TP
+.B ab inspect \fIMODULE\fR
+Show detailed information about a module: version, description, exports,
+dependencies, tags, and compatibility.
+.TP
+.B ab new module \fINAME\fR
+Scaffold a new module with the correct file structure, load guard, and manifest.
+.TP
+.B ab new plugin \fINAME\fR
+Scaffold a new plugin with lifecycle hooks and manifest.
+.TP
+.B ab search \fIQUERY\fR
+Search modules by name, description, or tags.
+.TP
+.B ab graph [\fIMODULE\fR]
+Print the dependency graph. Without MODULE, prints the full graph. With MODULE,
+prints only that module's dependency tree.
+.SS Runtime Commands
+.TP
+.B ab version
+Print the AstraBash version string.
+.TP
+.B ab info
+Print detailed runtime information: version, shell, root directory, boot mode,
+loaded modules, active plugins.
+.TP
+.B ab doctor [\fI--verbose\fR]
+Run a comprehensive health check of the AstraBash installation.
+.TP
+.B ab health [\fI--verbose\fR]
+Quick runtime health check (alias for \fIab doctor\fR).
+.TP
+.B ab validate
+Validate all module manifests for correctness.
+.TP
+.B ab optimize
+Analyze the module registry and suggest optimization opportunities.
+.SS Testing and Quality
+.TP
+.B ab test [\fIPATTERN\fR]
+Run tests matching PATTERN. Without a pattern, runs all tests in \fItests/\fR.
+.TP
+.B ab lint [\fIFILE...\fR]
+Run shellcheck static analysis on the given files (or all .sh files if none).
+.TP
+.B ab bench [\fIMODULE\fR]
+Run benchmarks. Without MODULE, runs the core benchmark suite.
+.TP
+.B ab profile \fIFILE\fR
+Run FILE with the profiler enabled and print a timing report.
+.SS Utilities
+.TP
+.B ab run \fIFILE\fR [\fIARGS\fR]
+Source AstraBash and run FILE in a fully-initialized environment.
+.TP
+.B ab changelog [\fIN\fR]
+Show the N most recent changelog entries (default: 5). Falls back to
+\fIgit log\fR if CHANGELOG.md is not present.
+.SH ENVIRONMENT
+.TP
+.B AB_ROOT_DIR
+Path to the AstraBash installation directory. Auto-detected from
+\fIastrabash.sh\fR location if not set.
+.TP
+.B AB_BOOT_MODE
+Boot mode for the runtime. Values: \fBfast\fR (default), \fBminimal\fR,
+\fBscan\fR, \fBpreload\fR, \fBultra\fR.
+.TP
+.B AB_PLUGINS_ENABLED
+Enable (\fB1\fR) or disable (\fB0\fR) plugin loading. Default: \fB1\fR.
+.TP
+.B AB_LOG_LEVEL
+Minimum log level to display. Values: \fBdebug\fR, \fBinfo\fR (default),
+\fBwarn\fR, \fBerror\fR, \fBfatal\fR.
+.SH FILES
+.TP
+.I ~/.local/share/astrabash/
+Default installation directory.
+.TP
+.I ~/.local/bin/ab
+Default location for the \fBab\fR binary.
+.TP
+.I generated/autoload.map
+Pre-built module lookup table for fast boot mode.
+.TP
+.I generated/manifests.cache
+Pre-built manifest cache for ultra boot mode.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+General error.
+.TP
+.B 2
+Usage error (invalid arguments or command).
+.TP
+.B 127
+Command not found (e.g., \fBab\fR binary not in PATH).
+.SH EXAMPLES
+List all available modules:
+.PP
+.nf
+    ab list
+.fi
+.PP
+Inspect the task module:
+.PP
+.nf
+    ab inspect task
+.fi
+.PP
+Run health diagnostics:
+.PP
+.nf
+    ab doctor --verbose
+.fi
+.PP
+Create a new module named "cache":
+.PP
+.nf
+    ab new module cache
+.fi
+.PP
+Run benchmarks for the str module:
+.PP
+.nf
+    ab bench str
+.fi
+.PP
+Profile a script:
+.PP
+.nf
+    ab profile ./my-script.sh
+.fi
+.SH SEE ALSO
+.BR astrabash (7),
+.BR bash (1),
+.BR zsh (1),
+.BR shellcheck (1)
+.SH AUTHOR
+AstraBash was created by Abdulaziz Alqudimi <https://github.com/Alqudimi>.
+.SH REPORTING BUGS
+Report bugs at: https://github.com/Alqudimi/AstraBash/issues
+.SH COPYRIGHT
+AstraBash is released under the MIT License.
+See the LICENSE file for details.

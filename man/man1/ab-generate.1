@@ -1,0 +1,64 @@
+.TH AB-GENERATE 1 "2026-05-28" "AstraBash 2.3.0" "AstraBash CLI Reference"
+.SH NAME
+ab\-generate \- regenerate AstraBash module discovery files
+.SH SYNOPSIS
+.B ab generate
+[\fI--verbose\fR]
+.SH DESCRIPTION
+Scans all module manifests in the \fImodules/\fR directory and generates:
+.IP \(bu 4
+\fBgenerated/autoload.map\fR \- function-to-module-path lookup table used by
+\fBfast\fR and \fBpreload\fR boot modes
+.IP \(bu 4
+\fBgenerated/manifests.cache\fR \- 8-field pipe-separated manifest cache used
+by \fBultra\fR boot mode
+.PP
+Run this command after any of the following changes:
+.IP \(bu 4
+Adding a new module directory
+.IP \(bu 4
+Removing a module directory
+.IP \(bu 4
+Renaming a module
+.IP \(bu 4
+Adding or removing functions from a module (changing AB_MODULE_EXPORTS)
+.IP \(bu 4
+Changing AB_MODULE_DEPS in any manifest
+.SH OPTIONS
+.TP
+.B \-\-verbose, \-v
+Print each module as it is processed.
+.SH OUTPUT FORMAT
+.SS autoload.map
+One entry per line, format: \fBfunction_name=module_path\fR
+.PP
+.nf
+    ab::str::trim=modules/str/str.sh
+    ab::str::upper=modules/str/str.sh
+    ab::task::run_async=modules/task/task.sh
+    ...
+.fi
+.SS manifests.cache
+Header line followed by one module per line, 8 pipe-separated fields:
+.PP
+.nf
+    # AstraBash manifests cache v2 | ID|VERSION|LAZY|DEPS|TAGS|EXPORTS|DIR|COMPAT
+    str|1.0.0|1||text utility core|ab::str::trim ab::str::upper ...|modules/str|bash4 bash5 zsh
+    ...
+.fi
+.SH EXAMPLES
+Generate all discovery files:
+.PP
+.nf
+    bash bin/ab generate
+.fi
+.PP
+Verify the generated files:
+.PP
+.nf
+    wc -l generated/autoload.map
+    head -3 generated/manifests.cache
+.fi
+.SH SEE ALSO
+.BR ab (1),
+.BR astrabash (7)

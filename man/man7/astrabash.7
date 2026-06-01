@@ -1,0 +1,223 @@
+.TH ASTRABASH 7 "2026-05-28" "AstraBash 2.3.0" "AstraBash Concepts"
+.SH NAME
+astrabash \- modular runtime framework for Bash and Zsh
+.SH DESCRIPTION
+AstraBash is a production-grade modular runtime framework for Bash and Zsh.
+It provides:
+.IP \(bu 4
+A module system with lazy loading and dependency resolution
+.IP \(bu 4
+14 runtime subsystems (kernel, registry, cache, events, lock, autoload, etc.)
+.IP \(bu 4
+29+ standard library modules (str, arr, math, log, task, store, http, etc.)
+.IP \(bu 4
+An async task engine with parallel execution and worker pools
+.IP \(bu 4
+File-based atomic mutexes using \fImkdir(2)\fR
+.IP \(bu 4
+A plugin architecture with lifecycle hooks and event subscriptions
+.IP \(bu 4
+Cross-shell compatibility (Bash 4.4+ and Zsh 5.0+)
+.SH BASIC USAGE
+Source the runtime in any script:
+.PP
+.nf
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source ~/.local/share/astrabash/astrabash.sh
+
+    ab::import log str math
+
+    ab::log::info "Hello, AstraBash!"
+    ab::log::info "$(ab::math::add 1 2)"
+.fi
+.SH CONCEPTS
+.SS Modules
+Modules are the primary unit of code organization. Each module:
+.IP \(bu 4
+Lives in \fImodules/<name>/\fR with files \fI<name>.sh\fR and \fImanifest.sh\fR
+.IP \(bu 4
+Has a load guard preventing double-sourcing
+.IP \(bu 4
+Declares its dependencies in the manifest
+.IP \(bu 4
+Exposes only \fBab::<name>::*\fR functions (public API)
+.PP
+Import a module with:
+.nf
+    ab::import <name>
+.fi
+.SS Boot Modes
+AstraBash supports 5 boot modes (set via \fBAB_BOOT_MODE\fR before sourcing):
+.TP
+.B fast (default)
+Lazy loading from pre-built \fIgenerated/autoload.map\fR. ~50ms on bare metal.
+.TP
+.B minimal
+Kernel subsystems only. No module discovery. Fastest startup.
+.TP
+.B scan
+Re-scan all manifest files at every boot. Use after adding modules.
+.TP
+.B preload
+Like fast, but eagerly sources all non-lazy modules.
+.TP
+.B ultra
+Zero-subshell boot from \fIgenerated/manifests.cache\fR. ~5ms on bare metal.
+.SS Async Task Engine
+Start background jobs and collect results without blocking:
+.PP
+.nf
+    # CORRECT pattern — never use $()
+    ab::task::run_async sleep 5
+    TID="${_AB_TASK_LAST_ID}"
+    ab::task::wait "${TID}"
+    ab::task::output "${TID}"
+.fi
+.SS File-Based Mutex
+Atomic mutual exclusion using \fImkdir(2)\fR:
+.PP
+.nf
+    ab::lock::acquire "resource" 10   # wait up to 10 seconds
+    do_critical_work
+    ab::lock::release "resource"
+.fi
+.SS Load Guard Pattern
+Every module begins with the load guard:
+.PP
+.nf
+    [[ -n "${_AB_MOD_MYMOD_LOADED:-}" ]] && return 0
+    readonly _AB_MOD_MYMOD_LOADED=1
+.fi
+The \fB:-\fR suffix is required to handle \fBset -u\fR (nounset mode).
+.SH ARCHITECTURE
+.SS Runtime Subsystems (boot order)
+.IP 1. 4
+\fBcompat.sh\fR \- Bash/Zsh abstraction layer
+.IP 2. 4
+\fBregistry.sh\fR \- module metadata store
+.IP 3. 4
+\fBerror.sh\fR \- error handling and stack traces
+.IP 4. 4
+\fBcache.sh\fR \- L1 (memory) + L2 (filesystem) cache
+.IP 5. 4
+\fBprofiler.sh\fR \- instrumentation hooks
+.IP 6. 4
+\fBevents.sh\fR \- publish-subscribe event bus
+.IP 7. 4
+\fBsignal.sh\fR \- composable trap routing
+.IP 8. 4
+\fBlock.sh\fR \- file-based mutex
+.IP 9. 4
+\fBcontext.sh\fR \- call-stack scoped storage
+.IP 10. 4
+\fBcapability.sh\fR \- backend feature detection
+.IP 11. 4
+\fBmanifest.sh\fR \- manifest parser
+.IP 12. 4
+\fBresolver.sh\fR \- dependency graph (topological sort)
+.IP 13. 4
+\fBautoload.sh\fR \- lazy loading engine
+.IP 14. 4
+\fBplugin.sh\fR \- plugin lifecycle manager
+.SS Naming Conventions
+.TP
+.B Public module function
+\fBab::<module>::<verb>\fR (e.g., \fBab::str::trim\fR)
+.TP
+.B Internal function
+\fB_ab_<module>_<name>\fR (not part of the public API)
+.TP
+.B Module load guard
+\fB_AB_MOD_<UPPERCASE_NAME>_LOADED\fR
+.TP
+.B User-configurable env var
+\fBAB_<NAME>\fR (e.g., \fBAB_BOOT_MODE\fR)
+.TP
+.B Internal state var
+\fB_AB_<MODULE>_<NAME>\fR
+.SH ENVIRONMENT
+.TP
+.B AB_VERSION
+AstraBash version (read-only after boot).
+.TP
+.B AB_ROOT_DIR
+Path to the AstraBash installation directory.
+.TP
+.B AB_BOOT_MODE
+Boot mode. Values: \fBfast\fR, \fBminimal\fR, \fBscan\fR, \fBpreload\fR, \fBultra\fR.
+.TP
+.B AB_PLUGINS_ENABLED
+Enable (\fB1\fR) or disable (\fB0\fR) plugin loading.
+.TP
+.B AB_LOG_LEVEL
+Minimum log level: \fBdebug\fR, \fBinfo\fR, \fBwarn\fR, \fBerror\fR, \fBfatal\fR.
+.TP
+.B AB_LOG_FILE
+If set, write logs to this file path.
+.TP
+.B AB_LOG_NO_COLOR
+If set to \fB1\fR, disable ANSI color in log output.
+.TP
+.B AB_LOCK_DIR
+Directory for lock files. Default: \fI/tmp/astrabash.locks\fR.
+Must be exported for cross-process locking.
+.TP
+.B AB_PROFILER_ENABLED
+Set to \fB1\fR to enable the boot profiler.
+.TP
+.B _AB_TASK_LAST_ID
+Set by \fBab::task::run_async\fR to the new task's ID.
+Read this immediately after calling run_async.
+.SH FILES
+.TP
+.I ~/.local/share/astrabash/
+Default installation directory.
+.TP
+.I astrabash.sh
+Main entry point. Source this in scripts.
+.TP
+.I runtime/kernel.sh
+Boot orchestrator. Sources all 14 subsystems.
+.TP
+.I modules/
+Standard library modules (29+).
+.TP
+.I plugins/
+Plugin directory.
+.TP
+.I generated/autoload.map
+Pre-built function-to-module lookup table.
+.TP
+.I generated/manifests.cache
+Pre-built manifest cache for ultra boot.
+.TP
+.I bin/ab
+CLI toolchain.
+.SH COMMON PITFALLS
+.IP \(bu 4
+Using \fBTID="$(ab::task::run_async ...)"\fR blocks the calling process. Use
+\fBab::task::run_async CMD; TID="${_AB_TASK_LAST_ID}"\fR instead.
+.IP \(bu 4
+Forgetting \fB:-\fR in the load guard check causes "unbound variable" under set -u.
+.IP \(bu 4
+\fBAB_LOCK_DIR\fR must be \fBexport\fRed for cross-process locks.
+.IP \(bu 4
+\fB(( counter++ ))\fR exits when counter is 0 under \fBset -e\fR. Use
+\fBcounter=$(( counter + 1 ))\fR.
+.IP \(bu 4
+\fBprintf "${message}"\fR is a security risk and breaks on messages starting with
+\fB-\fR. Always use \fBprintf '%s\\n' "${message}"\fR.
+.SH SEE ALSO
+.BR ab (1),
+.BR bash (1),
+.BR zsh (1),
+.BR shellcheck (1)
+.PP
+Project homepage: https://github.com/Alqudimi/AstraBash
+.PP
+Full documentation: https://github.com/Alqudimi/AstraBash/tree/main/docs
+.SH AUTHOR
+AstraBash was created by Abdulaziz Alqudimi.
+.SH COPYRIGHT
+AstraBash is released under the MIT License.

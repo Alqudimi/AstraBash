@@ -1,0 +1,1573 @@
+#!/usr/bin/env bash
+# =============================================================================
+# AstraBash CLI — Developer Toolchain
+# =============================================================================
+# The `ab` command is the primary developer interface for the AstraBash
+# runtime. It provides build, diagnostic, module management, plugin,
+# profiling, and project scaffolding tools.
+#
+# Usage:
+#   ab <command> [options]
+#
+# Commands:
+#   build          Generate autoload maps, indexes, and runtime caches
+#   bundle         Create an optimized single-file production bundle
+#   doctor         Run system and runtime diagnostics
+#   profile        Run a script with profiling enabled
+#   info           Show runtime info and registry stats
+#   list           List registered modules / plugins
+#   inspect        Inspect a specific module
+#   new module     Scaffold a new module
+#   new plugin     Scaffold a new plugin
+#   validate       Validate all module manifests
+#   bench          Run benchmark suite
+#   test           Run test suite
+#   repl           Start an interactive AstraBash REPL
+#   watch-mode     Watch source files and rebuild on change
+#   version        Print version
+# =============================================================================
+
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# Resolve script location
+# ---------------------------------------------------------------------------
+_AB_BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AB_ROOT_DIR="$(cd "${_AB_BIN_DIR}/.." && pwd)"
+
+readonly AB_CLI_VERSION="2.3.0"
+
+_ab_color_red="\033[0;31m"
+_ab_color_green="\033[0;32m"
+_ab_color_yellow="\033[0;33m"
+_ab_color_cyan="\033[1;36m"
+_ab_color_gray="\033[0;90m"
+_ab_color_bold="\033[1m"
+_ab_color_reset="\033[0m"
+
+_ab_ok() { printf "${_ab_color_green}✔ %s${_ab_color_reset}\n" "$*"; }
+_ab_warn() { printf "${_ab_color_yellow}⚠ %s${_ab_color_reset}\n" "$*" >&2; }
+_ab_err() { printf "${_ab_color_red}✖ %s${_ab_color_reset}\n" "$*" >&2; }
+_ab_info() { printf "${_ab_color_cyan}ℹ %s${_ab_color_reset}\n" "$*"; }
+_ab_step() { printf "${_ab_color_gray}  → %s${_ab_color_reset}\n" "$*"; }
+
+# ---------------------------------------------------------------------------
+# Help
+# ---------------------------------------------------------------------------
+_ab_help() {
+  cat <<EOF
+
+${_ab_color_cyan}AstraBash CLI v${AB_CLI_VERSION}${_ab_color_reset}
+
+${_ab_color_bold}USAGE:${_ab_color_reset}
+  ab <command> [options]
+
+${_ab_color_bold}CORE COMMANDS:${_ab_color_reset}
+  ${_ab_color_green}build${_ab_color_reset}              Validate, generate maps, and syntax-check all modules
+  ${_ab_color_green}generate${_ab_color_reset}           Fast-generate autoload.map + manifests.cache (no validation)
+  ${_ab_color_green}bundle${_ab_color_reset}             Create a single-file optimized production bundle
+  ${_ab_color_green}doctor${_ab_color_reset}             Run diagnostic checks on the runtime environment
+  ${_ab_color_green}health${_ab_color_reset} [--verbose] Quick health check (modules, runtime, generated assets)
+  ${_ab_color_green}validate${_ab_color_reset}           Validate all module manifests for correctness
+  ${_ab_color_green}optimize${_ab_color_reset}           Optimize modules (strip comments, minimize stubs)
+  ${_ab_color_green}upgrade${_ab_color_reset}            Regenerate all generated assets (alias: build)
+
+${_ab_color_bold}INSPECTION:${_ab_color_reset}
+  ${_ab_color_green}info${_ab_color_reset}               Show runtime version, module count, and registry stats
+  ${_ab_color_green}list${_ab_color_reset} [modules|plugins|caps]
+                     List registered modules, plugins, or capabilities
+  ${_ab_color_green}inspect${_ab_color_reset} <module>   Show detailed module information
+  ${_ab_color_green}deps${_ab_color_reset} <module>      Show dependency tree for a module
+  ${_ab_color_green}graph${_ab_color_reset} [module]     Show full dependency graph (all or per-module)
+  ${_ab_color_green}search${_ab_color_reset} <pattern>   Search functions across all modules by name/pattern
+  ${_ab_color_green}changelog${_ab_color_reset} [N]      Show last N git commits or CHANGELOG.md (default: 20)
+
+${_ab_color_bold}DEVELOPMENT:${_ab_color_reset}
+  ${_ab_color_green}new module${_ab_color_reset} <name>  Scaffold a new module with manifest and implementation
+  ${_ab_color_green}new plugin${_ab_color_reset} <name>  Scaffold a new plugin with manifest and lifecycle hooks
+  ${_ab_color_green}profile${_ab_color_reset} <script>   Run a script with profiling output (AB_PROFILER_ENABLED=1)
+  ${_ab_color_green}bench${_ab_color_reset}              Run the benchmark suite (tests/bench_core.sh + bench_advanced.sh)
+  ${_ab_color_green}test${_ab_color_reset} [pattern]     Run unit/integration tests (wraps tests/runner.sh)
+  ${_ab_color_green}lint${_ab_color_reset} [path]        Lint all module .sh files for syntax errors
+  ${_ab_color_green}run${_ab_color_reset} <script>       Run a script with the full AstraBash runtime loaded
+  ${_ab_color_green}repl${_ab_color_reset}               Start an interactive AstraBash REPL session
+  ${_ab_color_green}watch-mode${_ab_color_reset}         Watch source files and rebuild on change
+
+${_ab_color_bold}PROJECT:${_ab_color_reset}
+  ${_ab_color_green}init${_ab_color_reset} <name>        Initialize a new AstraBash project directory
+
+${_ab_color_bold}OPTIONS:${_ab_color_reset}
+  --debug            Enable debug output (set -x)
+  --no-color         Disable colored output
+  --json             Output in JSON format where supported
+  --help, -h         Show this help
+  --version, -v      Print version
+
+${_ab_color_bold}BOOT MODES (set AB_BOOT_MODE before sourcing astrabash.sh):${_ab_color_reset}
+  fast               Default — use generated autoload.map
+  scan               Rescan all manifests on every boot
+  minimal            Kernel only, no modules loaded
+  preload            fast + eager-load all non-lazy modules
+  ultra              Zero-find boot via manifests.cache (fastest)
+
+${_ab_color_bold}EXAMPLES:${_ab_color_reset}
+  ab build                       # rebuild all generated assets
+  ab inspect str                 # show str module details
+  ab deps json                   # show json module dependency tree
+  ab new module mymodule         # scaffold modules/mymodule/
+  ab bundle --output dist/ab.sh  # create production bundle
+  ab doctor                      # run full diagnostics
+  ab health --verbose            # quick health check with detail
+  ab profile ./my-script.sh      # profile execution time per function
+  ab search trim                 # find all functions matching "trim"
+  ab run ./myscript.sh           # run script with full runtime
+  ab init myproject              # initialize a new AstraBash project
+  ab lint                        # lint all module .sh files
+  ab graph str                   # show str module dependency graph
+  ab changelog 10                # show last 10 changes
+  ab repl                        # start interactive REPL
+  ab upgrade                     # regenerate all generated assets
+
+EOF
+}
+
+# ---------------------------------------------------------------------------
+# BUILD command — generate autoload.map and index.sh
+# ---------------------------------------------------------------------------
+_ab_cmd_build() {
+  local clean=0 verbose=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --clean) clean=1 ;;
+      --verbose) verbose=1 ;;
+    esac
+    shift
+  done
+
+  printf "${_ab_color_cyan}╔══════════════════════════════════╗${_ab_color_reset}\n"
+  printf "${_ab_color_cyan}║   AstraBash Build System         ║${_ab_color_reset}\n"
+  printf "${_ab_color_cyan}╚══════════════════════════════════╝${_ab_color_reset}\n\n"
+
+  local generated_dir="${AB_ROOT_DIR}/generated"
+  local modules_dir="${AB_ROOT_DIR}/modules"
+
+  # Clean prior build artifacts
+  if [[ "${clean}" == "1" ]]; then
+    _ab_step "Cleaning generated/"
+    rm -f "${generated_dir}"/autoload.map "${generated_dir}"/index.sh \
+      "${generated_dir}"/registry.cache 2>/dev/null || true
+    _ab_ok "Cleaned"
+  fi
+
+  mkdir -p "${generated_dir}"
+
+  local start_ms
+  start_ms="$(_ab_hrtime_ms)"
+
+  # 1. Scan all manifests
+  _ab_step "Scanning modules..."
+  local manifest_count=0 error_count=0
+  while IFS= read -r -d '' manifest_file; do
+    if [[ "${verbose}" == "1" ]]; then
+      _ab_step "  ${manifest_file}"
+    fi
+    if bash -n "${manifest_file}" 2>/dev/null; then
+      manifest_count=$((manifest_count + 1))
+    else
+      _ab_warn "Syntax error in: ${manifest_file}"
+      error_count=$((error_count + 1))
+    fi
+  done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null)
+  _ab_ok "Found ${manifest_count} manifests (${error_count} errors)"
+
+  # 2. Generate autoload.map
+  _ab_step "Generating autoload.map..."
+  {
+    printf '# AstraBash Autoload Map\n'
+    printf '# Generated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf '# Format: FUNCTION_NAME|MODULE_ID\n#\n'
+
+    while IFS= read -r -d '' mf; do
+      local dir
+      dir="$(dirname "${mf}")"
+      local exports_str
+      exports_str="$(
+        AB_MODULE_EXPORTS=()
+        AB_MODULE_ID=""
+        source "${mf}" 2>/dev/null
+        printf '%s ' "${AB_MODULE_EXPORTS[@]:-}"
+        printf '|MODULE_ID=%s' "${AB_MODULE_ID:-}"
+      )"
+      local mod_id="${exports_str##*|MODULE_ID=}"
+      local funcs="${exports_str%%|*}"
+      for fn in ${funcs}; do
+        [[ -n "${fn}" && -n "${mod_id}" ]] && printf '%s|%s\n' "${fn}" "${mod_id}"
+      done
+    done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null)
+  } >"${generated_dir}/autoload.map"
+  local fn_count
+  fn_count="$(grep -c '|' "${generated_dir}/autoload.map" 2>/dev/null || echo 0)"
+  _ab_ok "autoload.map: ${fn_count} functions"
+
+  # 3. Generate index.sh
+  _ab_step "Generating index.sh..."
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '# AstraBash Module Index\n'
+    printf '# Generated: %s\n\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf '# Modules registered in this index:\n'
+    while IFS= read -r -d '' mf; do
+      local id
+      id="$(
+        source "${mf}" 2>/dev/null
+        printf '%s' "${AB_MODULE_ID:-}"
+      )"
+      local dir
+      dir="$(dirname "${mf}")"
+      [[ -n "${id}" ]] && printf '# - %-20s  %s\n' "${id}" "${dir}"
+    done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null)
+  } >"${generated_dir}/index.sh"
+  _ab_ok "index.sh generated"
+
+  # 4. Validate all module files syntax
+  _ab_step "Validating shell syntax..."
+  local syntax_errors=0
+  while IFS= read -r -d '' sh_file; do
+    if ! bash -n "${sh_file}" 2>/dev/null; then
+      _ab_warn "Syntax error: ${sh_file}"
+      syntax_errors=$((syntax_errors + 1))
+    fi
+  done < <(find "${modules_dir}" -name "*.sh" -print0 2>/dev/null)
+  if [[ "${syntax_errors}" -eq 0 ]]; then
+    _ab_ok "All files pass syntax check"
+  else
+    _ab_warn "${syntax_errors} files with syntax errors"
+  fi
+
+  # 5. Generate manifests.cache (for ultra boot mode)
+  _ab_step "Generating manifests.cache..."
+  _ab_cmd_generate --quiet
+  local cache_entries
+  cache_entries="$(grep -c '^[^#]' "${generated_dir}/manifests.cache" 2>/dev/null || echo 0)"
+  _ab_ok "manifests.cache: ${cache_entries} modules cached"
+
+  local end_ms
+  end_ms="$(_ab_hrtime_ms)"
+  local elapsed=$((end_ms - start_ms))
+
+  printf "\n${_ab_color_cyan}Build complete in %dms${_ab_color_reset}\n\n" "${elapsed}"
+}
+
+# ---------------------------------------------------------------------------
+# GENERATE command — produce autoload.map + manifests.cache (fast, no validate)
+# ---------------------------------------------------------------------------
+_ab_cmd_generate() {
+  local quiet=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --quiet | -q) quiet=1 ;;
+    esac
+    shift
+  done
+
+  local generated_dir="${AB_ROOT_DIR}/generated"
+  local modules_dir="${AB_ROOT_DIR}/modules"
+  mkdir -p "${generated_dir}"
+
+  [[ "${quiet}" == "0" ]] && printf "${_ab_color_cyan}Generating autoload.map + manifests.cache...${_ab_color_reset}\n"
+
+  local total_mods=0
+
+  # ── autoload.map ────────────────────────────────────────────────────────────
+  {
+    printf '# AstraBash Autoload Map\n'
+    printf '# Generated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf '# Format: FUNCTION_NAME|MODULE_ID\n#\n'
+
+    while IFS= read -r -d '' mf; do
+      local dir exports_str mod_id funcs fn
+      dir="$(dirname "${mf}")"
+      exports_str="$(
+        AB_MODULE_EXPORTS=()
+        AB_MODULE_ID=""
+        source "${mf}" 2>/dev/null
+        printf '%s ' "${AB_MODULE_EXPORTS[@]:-}"
+        printf '|MODULE_ID=%s' "${AB_MODULE_ID:-}"
+      )"
+      mod_id="${exports_str##*|MODULE_ID=}"
+      funcs="${exports_str%%|*}"
+      [[ -z "${mod_id}" ]] && continue
+      printf '# ── %s\n' "${mod_id}"
+      for fn in ${funcs}; do
+        [[ -n "${fn}" ]] && printf '%s|%s\n' "${fn}" "${mod_id}"
+      done
+      total_mods=$((total_mods + 1))
+    done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null | sort -z)
+  } >"${generated_dir}/autoload.map"
+
+  # Update header with counts
+  local fn_count total_mods_final
+  fn_count="$(grep -c '^[^#]' "${generated_dir}/autoload.map" 2>/dev/null || echo 0)"
+  printf '# Total modules: %d | Total functions: %d\n' "${total_mods}" "${fn_count}" \
+    >>"${generated_dir}/autoload.map" 2>/dev/null || true
+
+  # ── manifests.cache ─────────────────────────────────────────────────────────
+  # Format v2: ID|VERSION|LAZY|DEPS|REQUIRES|TAGS|EXPORTS|DIR  (8 pipe-separated fields)
+  {
+    printf '# AstraBash Manifests Cache\n'
+    printf '# Generated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf '# Format: ID|VERSION|LAZY|DEPS|REQUIRES|TAGS|EXPORTS|DIR\n'
+    printf '# Used by AB_BOOT_MODE=ultra for zero-subshell, zero-find boot\n#\n'
+
+    while IFS= read -r -d '' mf; do
+      local dir line
+      dir="$(dirname "${mf}")"
+      line="$(
+        AB_MODULE_ID="" AB_MODULE_VERSION="1.0.0" AB_MODULE_LAZY=1
+        AB_MODULE_DEPS=() AB_MODULE_REQUIRES=() AB_MODULE_TAGS=() AB_MODULE_EXPORTS=()
+        # shellcheck source=/dev/null
+        source "${mf}" 2>/dev/null
+        printf '%s|%s|%s|%s|%s|%s|%s|%s' \
+          "${AB_MODULE_ID:-}" \
+          "${AB_MODULE_VERSION:-1.0.0}" \
+          "${AB_MODULE_LAZY:-1}" \
+          "${AB_MODULE_DEPS[*]:-}" \
+          "${AB_MODULE_REQUIRES[*]:-}" \
+          "${AB_MODULE_TAGS[*]:-}" \
+          "${AB_MODULE_EXPORTS[*]:-}" \
+          "${dir}"
+      )"
+      local entry_id="${line%%|*}"
+      [[ -n "${entry_id}" ]] && printf '%s\n' "${line}"
+    done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null | sort -z)
+  } >"${generated_dir}/manifests.cache"
+
+  if [[ "${quiet}" == "0" ]]; then
+    local cache_count
+    cache_count="$(grep -c '^[^#]' "${generated_dir}/manifests.cache" 2>/dev/null || echo 0)"
+    _ab_ok "autoload.map: ${fn_count} functions, manifests.cache: ${cache_count} modules"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# BUNDLE command — single-file optimized production bundle
+# ---------------------------------------------------------------------------
+_ab_cmd_bundle() {
+  local output="${AB_ROOT_DIR}/dist/astrabash-bundle.sh"
+  local strip_comments=1 verbose=0
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --output | -o)
+        output="$2"
+        shift
+        ;;
+      --keep-comments) strip_comments=0 ;;
+      --verbose) verbose=1 ;;
+    esac
+    shift
+  done
+
+  _ab_info "Creating bundle: ${output}"
+  mkdir -p "$(dirname "${output}")"
+
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '# AstraBash Production Bundle v%s\n' "${AB_CLI_VERSION}"
+    printf '# Generated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf '# DO NOT EDIT — regenerate with: ab bundle\n\n'
+
+    # Bundle order: runtime subsystems then modules
+    local runtime_files=(
+      runtime/compat.sh
+      runtime/registry.sh
+      runtime/error.sh
+      runtime/cache.sh
+      runtime/profiler.sh
+      runtime/events.sh
+      runtime/capability.sh
+      runtime/manifest.sh
+      runtime/resolver.sh
+      runtime/autoload.sh
+      runtime/plugin.sh
+      runtime/kernel.sh
+    )
+
+    for rf in "${runtime_files[@]}"; do
+      local fpath="${AB_ROOT_DIR}/${rf}"
+      [[ -f "${fpath}" ]] || continue
+      printf '\n# ── %s ──\n' "${rf}"
+      if [[ "${strip_comments}" == "1" ]]; then
+        grep -v '^\s*#' "${fpath}" | grep -v '^\s*$' || true
+      else
+        cat "${fpath}"
+      fi
+    done
+
+    # Bundle all module implementations
+    while IFS= read -r -d '' impl; do
+      printf '\n# ── %s ──\n' "${impl#${AB_ROOT_DIR}/}"
+      if [[ "${strip_comments}" == "1" ]]; then
+        grep -v '^\s*#' "${impl}" | grep -v '^\s*$' || true
+      else
+        cat "${impl}"
+      fi
+    done < <(find "${AB_ROOT_DIR}/modules" -name "*.sh" ! -name "manifest.sh" -print0 2>/dev/null)
+
+  } >"${output}"
+
+  chmod +x "${output}"
+  local bundle_size
+  bundle_size="$(wc -c <"${output}" | tr -d ' ')"
+  local bundle_lines
+  bundle_lines="$(wc -l <"${output}" | tr -d ' ')"
+  _ab_ok "Bundle created: ${output} (${bundle_size} bytes, ${bundle_lines} lines)"
+}
+
+# ---------------------------------------------------------------------------
+# DOCTOR command
+# ---------------------------------------------------------------------------
+_ab_cmd_doctor() {
+  printf "\n${_ab_color_cyan}╔══════════════════════════════════╗${_ab_color_reset}\n"
+  printf "${_ab_color_cyan}║   AstraBash Doctor               ║${_ab_color_reset}\n"
+  printf "${_ab_color_cyan}╚══════════════════════════════════╝${_ab_color_reset}\n\n"
+
+  local issues=0
+
+  # Shell check
+  printf "  ${_ab_color_bold}Shell${_ab_color_reset}\n"
+  local bash_ver
+  bash_ver="$(bash --version 2>/dev/null | head -1)"
+  printf "    Bash: %s\n" "${bash_ver}"
+  local bv
+  bv="$(bash -c 'echo ${BASH_VERSINFO[0]}')"
+  if ((bv >= 5)); then
+    _ab_ok "  Bash 5+ (full support)"
+  elif ((bv >= 4)); then
+    _ab_warn "  Bash 4.x — upgrade to Bash 5+ recommended"
+  else
+    _ab_err "  Bash 4+ required"
+    issues=$((issues + 1))
+  fi
+
+  if command -v zsh &>/dev/null; then
+    _ab_ok "  zsh available: $(zsh --version 2>/dev/null | head -1)"
+  fi
+
+  # Directory structure
+  printf "\n  ${_ab_color_bold}Directory Structure${_ab_color_reset}\n"
+  local required_dirs=(runtime modules generated plugins tests docs bin)
+  local d
+  for d in "${required_dirs[@]}"; do
+    if [[ -d "${AB_ROOT_DIR}/${d}" ]]; then
+      _ab_ok "  ${d}/"
+    else
+      _ab_warn "  ${d}/ — missing"
+    fi
+  done
+
+  # Generated assets
+  printf "\n  ${_ab_color_bold}Generated Assets${_ab_color_reset}\n"
+  local asset
+  for asset in generated/autoload.map generated/index.sh; do
+    if [[ -f "${AB_ROOT_DIR}/${asset}" ]]; then
+      _ab_ok "  ${asset}"
+    else
+      _ab_warn "  ${asset} — run: ab build"
+    fi
+  done
+
+  # Runtime subsystems
+  printf "\n  ${_ab_color_bold}Runtime Subsystems${_ab_color_reset}\n"
+  local runtime_files=(compat registry error cache profiler events capability manifest resolver autoload plugin kernel)
+  local rf
+  for rf in "${runtime_files[@]}"; do
+    if [[ -f "${AB_ROOT_DIR}/runtime/${rf}.sh" ]]; then
+      if bash -n "${AB_ROOT_DIR}/runtime/${rf}.sh" 2>/dev/null; then
+        _ab_ok "  runtime/${rf}.sh"
+      else
+        _ab_err "  runtime/${rf}.sh — syntax error"
+        issues=$((issues + 1))
+      fi
+    else
+      _ab_err "  runtime/${rf}.sh — missing"
+      issues=$((issues + 1))
+    fi
+  done
+
+  # Modules
+  printf "\n  ${_ab_color_bold}Modules${_ab_color_reset}\n"
+  local mod_count=0 mod_errors=0
+  while IFS= read -r -d '' mf; do
+    mod_count=$((mod_count + 1))
+    if ! bash -n "${mf}" 2>/dev/null; then
+      _ab_err "  Syntax error: ${mf}"
+      mod_errors=$((mod_errors + 1))
+      issues=$((issues + 1))
+    fi
+  done < <(find "${AB_ROOT_DIR}/modules" -name "manifest.sh" -print0 2>/dev/null)
+  _ab_ok "  ${mod_count} modules found (${mod_errors} errors)"
+
+  # Key capabilities
+  printf "\n  ${_ab_color_bold}Key Binaries${_ab_color_reset}\n"
+  local bins=(bash zsh git curl wget jq python3 openssl base64 sha256sum)
+  local b
+  for b in "${bins[@]}"; do
+    if command -v "${b}" &>/dev/null; then
+      _ab_ok "  ${b}: $(command -v "${b}")"
+    else
+      _ab_warn "  ${b}: not found"
+    fi
+  done
+
+  printf "\n"
+  if [[ "${issues}" -eq 0 ]]; then
+    printf "${_ab_color_green}All checks passed — runtime is healthy${_ab_color_reset}\n\n"
+  else
+    printf "${_ab_color_yellow}${issues} issue(s) found — review warnings above${_ab_color_reset}\n\n"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# LIST command
+# ---------------------------------------------------------------------------
+_ab_cmd_list() {
+  local what="${1:-modules}"
+
+  case "${what}" in
+    modules)
+      printf "\n${_ab_color_cyan}Registered Modules${_ab_color_reset}\n\n"
+      printf "  %-20s  %-10s  %s\n" "Module" "Version" "Description"
+      printf "  %s\n" "$(printf '%0.s─' {1..60})"
+      while IFS= read -r -d '' mf; do
+        local id ver desc
+        eval "$(
+          source "${mf}" 2>/dev/null
+          printf 'id=%q; ver=%q; desc=%q' \
+            "${AB_MODULE_ID:-}" "${AB_MODULE_VERSION:-}" "${AB_MODULE_DESCRIPTION:-}"
+        )"
+        [[ -n "${id}" ]] && printf "  %-20s  %-10s  %s\n" "${id}" "${ver}" "${desc}"
+      done < <(find "${AB_ROOT_DIR}/modules" -name "manifest.sh" -print0 2>/dev/null | sort -z)
+      printf "\n"
+      ;;
+    plugins)
+      printf "\n${_ab_color_cyan}Installed Plugins${_ab_color_reset}\n\n"
+      while IFS= read -r -d '' mf; do
+        local id ver desc
+        eval "$(
+          source "${mf}" 2>/dev/null
+          printf 'id=%q; ver=%q; desc=%q' \
+            "${AB_PLUGIN_ID:-}" "${AB_PLUGIN_VERSION:-}" "${AB_PLUGIN_DESCRIPTION:-}"
+        )"
+        [[ -n "${id}" ]] && printf "  %-20s  %-10s  %s\n" "${id}" "${ver}" "${desc}"
+      done < <(find "${AB_ROOT_DIR}/plugins" -name "plugin.manifest" -print0 2>/dev/null | sort -z)
+      printf "\n"
+      ;;
+    caps)
+      printf "\n${_ab_color_cyan}Capabilities (detected at last boot)${_ab_color_reset}\n"
+      printf "  Run 'ab doctor' for current status\n\n"
+      ;;
+    *)
+      _ab_err "Unknown list target: ${what} (use: modules, plugins, caps)"
+      return 1
+      ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# INSPECT command
+# ---------------------------------------------------------------------------
+_ab_cmd_inspect() {
+  local id="${1:-}"
+  [[ -z "${id}" ]] && {
+    _ab_err "Usage: ab inspect <module>"
+    return 1
+  }
+
+  local mf
+  mf="$(find "${AB_ROOT_DIR}/modules/${id}" -name "manifest.sh" -print -quit 2>/dev/null)"
+  if [[ -z "${mf}" || ! -f "${mf}" ]]; then
+    _ab_err "Module not found: ${id}"
+    return 1
+  fi
+
+  local ver desc deps exports requires compat tags author lazy
+  eval "$(
+    source "${mf}" 2>/dev/null
+    printf \
+      'ver=%q; desc=%q; deps=%q; exports=%q; requires=%q; compat=%q; tags=%q; author=%q; lazy=%q' \
+      "${AB_MODULE_VERSION:-}" "${AB_MODULE_DESCRIPTION:-}" \
+      "${AB_MODULE_DEPS[*]:-}" "${AB_MODULE_EXPORTS[*]:-}" \
+      "${AB_MODULE_REQUIRES[*]:-}" "${AB_MODULE_COMPAT[*]:-}" \
+      "${AB_MODULE_TAGS[*]:-}" "${AB_MODULE_AUTHOR:-}" "${AB_MODULE_LAZY:-1}"
+  )"
+
+  printf "\n${_ab_color_cyan}╭── Module: %s ──${_ab_color_reset}\n" "${id}"
+  printf "  Version:      %s\n" "${ver}"
+  printf "  Description:  %s\n" "${desc}"
+  printf "  Author:       %s\n" "${author:-unspecified}"
+  printf "  Lazy:         %s\n" "${lazy}"
+  printf "  Compat:       %s\n" "${compat:-any}"
+  printf "  Tags:         %s\n" "${tags:-none}"
+  printf "  Requires:     %s\n" "${requires:-none}"
+  printf "  Dependencies: %s\n" "${deps:-none}"
+  printf "\n${_ab_color_yellow}  Exported Functions:${_ab_color_reset}\n"
+  local fn
+  for fn in ${exports}; do
+    printf "    - %s\n" "${fn}"
+  done
+  printf "${_ab_color_cyan}╰─────────────────────────────────${_ab_color_reset}\n\n"
+}
+
+# ---------------------------------------------------------------------------
+# NEW MODULE scaffold
+# ---------------------------------------------------------------------------
+_ab_cmd_new_module() {
+  local name="${1:-}"
+  [[ -z "${name}" ]] && {
+    _ab_err "Usage: ab new module <name>"
+    return 1
+  }
+
+  local module_dir="${AB_ROOT_DIR}/modules/${name}"
+  if [[ -d "${module_dir}" ]]; then
+    _ab_err "Module already exists: ${module_dir}"
+    return 1
+  fi
+
+  mkdir -p "${module_dir}"
+
+  cat >"${module_dir}/manifest.sh" <<EOF
+#!/usr/bin/env bash
+# Manifest for module: ${name}
+
+AB_MODULE_ID="${name}"
+AB_MODULE_VERSION="1.0.0"
+AB_MODULE_DESCRIPTION="TODO: describe ${name} module"
+AB_MODULE_AUTHOR=""
+AB_MODULE_LAZY=1
+AB_MODULE_DEPS=()
+AB_MODULE_OPTIONAL_DEPS=()
+AB_MODULE_REQUIRES=()
+AB_MODULE_COMPAT=("bash4" "bash5" "zsh")
+AB_MODULE_TAGS=("${name}")
+AB_MODULE_CAPABILITIES=()
+AB_MODULE_EXPORTS=(
+  "ab::${name}::example"
+)
+EOF
+
+  cat >"${module_dir}/${name}.sh" <<EOF
+#!/usr/bin/env bash
+# =============================================================================
+# AstraBash Module: ${name}
+# =============================================================================
+# All public functions must use the ab::${name}:: namespace.
+# =============================================================================
+
+[[ -n "\${_AB_MOD_${name^^}_LOADED:-}" ]] && return 0
+readonly _AB_MOD_${name^^}_LOADED=1
+
+# ---------------------------------------------------------------------------
+# ab::${name}::example — example function
+# Usage: ab::${name}::example [arg]
+# ---------------------------------------------------------------------------
+ab::${name}::example() {
+  printf 'Hello from ab::${name}::example: %s\n' "\${1:-world}"
+}
+
+# Optional: lifecycle hook called after module loads
+ab::${name}::on_load() {
+  : # initialize module state here
+}
+EOF
+
+  _ab_ok "Module scaffolded: ${module_dir}"
+  printf "  Next steps:\n"
+  printf "  1. Edit modules/%s/manifest.sh — add your exported function names\n" "${name}"
+  printf "  2. Implement your functions in modules/%s/%s.sh\n" "${name}" "${name}"
+  printf "  3. Run: ab build\n"
+}
+
+# ---------------------------------------------------------------------------
+# NEW PLUGIN scaffold
+# ---------------------------------------------------------------------------
+_ab_cmd_new_plugin() {
+  local name="${1:-}"
+  [[ -z "${name}" ]] && {
+    _ab_err "Usage: ab new plugin <name>"
+    return 1
+  }
+
+  local plugin_dir="${AB_ROOT_DIR}/plugins/${name}"
+  if [[ -d "${plugin_dir}" ]]; then
+    _ab_err "Plugin already exists: ${plugin_dir}"
+    return 1
+  fi
+
+  mkdir -p "${plugin_dir}"
+
+  cat >"${plugin_dir}/plugin.manifest" <<EOF
+#!/usr/bin/env bash
+# Plugin manifest: ${name}
+
+AB_PLUGIN_ID="${name}"
+AB_PLUGIN_VERSION="1.0.0"
+AB_PLUGIN_DESCRIPTION="TODO: describe ${name} plugin"
+AB_PLUGIN_AUTHOR=""
+AB_PLUGIN_MIN_RUNTIME="2.0.0"
+AB_PLUGIN_DEPS=()
+AB_PLUGIN_HOOKS=("BOOT_COMPLETE" "MODULE_LOADED")
+AB_PLUGIN_EXPORTS=("ab::plugin::${name}::on_activate")
+EOF
+
+  cat >"${plugin_dir}/plugin.sh" <<EOF
+#!/usr/bin/env bash
+# =============================================================================
+# AstraBash Plugin: ${name}
+# =============================================================================
+
+[[ -n "\${_AB_PLUGIN_${name^^}_LOADED:-}" ]] && return 0
+readonly _AB_PLUGIN_${name^^}_LOADED=1
+
+# Lifecycle: called when plugin is activated
+ab::plugin::${name}::on_activate() {
+  printf '[plugin:${name}] activated\n' >&2
+  # Subscribe to runtime events here:
+  # ab::events::on MODULE_LOADED _ab_${name}_on_module_loaded
+}
+
+# Lifecycle: called when plugin is deactivated
+ab::plugin::${name}::on_deactivate() {
+  printf '[plugin:${name}] deactivated\n' >&2
+}
+EOF
+
+  _ab_ok "Plugin scaffolded: ${plugin_dir}"
+}
+
+# ---------------------------------------------------------------------------
+# OPTIMIZE command — strip comments/blanks, report size reduction
+# ---------------------------------------------------------------------------
+_ab_cmd_optimize() {
+  local dry_run=0 verbose=0 target_dir="${AB_ROOT_DIR}/modules"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --dry-run) dry_run=1 ;;
+      --verbose) verbose=1 ;;
+      --runtime) target_dir="${AB_ROOT_DIR}/runtime" ;;
+      --all) target_dir="${AB_ROOT_DIR}" ;;
+      *) ;;
+    esac
+    shift
+  done
+
+  _ab_info "Optimizing shell sources in: ${target_dir}"
+  printf "\n"
+
+  local total_orig=0 total_opt=0 file_count=0
+
+  while IFS= read -r -d '' sh_file; do
+    [[ "${sh_file}" == *"/generated/"* ]] && continue
+    [[ "${sh_file}" == *"/.local/"* ]] && continue
+
+    local orig_lines opt_lines orig_bytes opt_bytes
+    orig_lines="$(wc -l <"${sh_file}" | tr -d ' ')"
+    orig_bytes="$(wc -c <"${sh_file}" | tr -d ' ')"
+
+    # Count optimized output (strip pure-comment lines and blank lines)
+    opt_lines="$(grep -c '' < <(
+      grep -v '^\s*#' "${sh_file}" | grep -v '^\s*$'
+    ) 2>/dev/null || true)"
+    opt_bytes="$(grep -c '' < <(
+      grep -v '^\s*#' "${sh_file}" | grep -v '^\s*$'
+    ) | awk '{print length}' || true)"
+
+    # Get real optimized byte count
+    opt_bytes="$(grep -v '^\s*#' "${sh_file}" | grep -v '^\s*$' | wc -c | tr -d ' ')"
+
+    local saved=$((orig_lines - opt_lines))
+    local pct=0
+    [[ "${orig_lines}" -gt 0 ]] && pct=$((saved * 100 / orig_lines))
+
+    total_orig=$((total_orig + orig_bytes))
+    total_opt=$((total_opt + opt_bytes))
+    file_count=$((file_count + 1))
+
+    if [[ "${verbose}" == "1" ]]; then
+      printf "  %-52s  %4d → %4d lines  (-%d%%)\n" \
+        "${sh_file#${AB_ROOT_DIR}/}" "${orig_lines}" "${opt_lines}" "${pct}"
+    fi
+
+    if [[ "${dry_run}" == "0" ]]; then
+      local tmp
+      tmp="$(mktemp)"
+      # Preserve shebang line, strip the rest
+      local first_line
+      first_line="$(head -1 "${sh_file}")"
+      if [[ "${first_line}" =~ ^#! ]]; then
+        printf '%s\n' "${first_line}" >"${tmp}"
+        tail -n +2 "${sh_file}" |
+          grep -v '^\s*#' |
+          grep -v '^\s*$' |
+          sed 's/[[:space:]]*$//' \
+            >>"${tmp}"
+      else
+        grep -v '^\s*#' "${sh_file}" |
+          grep -v '^\s*$' |
+          sed 's/[[:space:]]*$//' \
+            >"${tmp}"
+      fi
+      cp "${tmp}" "${sh_file}"
+      rm -f "${tmp}"
+    fi
+  done < <(find "${target_dir}" -name "*.sh" -print0 2>/dev/null | sort -z)
+
+  local saved_total=$((total_orig - total_opt))
+  local total_pct=0
+  [[ "${total_orig}" -gt 0 ]] && total_pct=$((saved_total * 100 / total_orig))
+
+  printf "  Files processed : %d\n" "${file_count}"
+  printf "  Original size   : %d bytes\n" "${total_orig}"
+  printf "  Optimized size  : %d bytes\n" "${total_opt}"
+  printf "  Saved           : %d bytes (%d%%)\n" "${saved_total}" "${total_pct}"
+
+  if [[ "${dry_run}" == "1" ]]; then
+    printf "\n"
+    _ab_warn "Dry-run mode — no files were modified"
+  else
+    printf "\n"
+    _ab_ok "Optimization complete"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# SEARCH command — find functions across modules by pattern
+# ---------------------------------------------------------------------------
+_ab_cmd_search() {
+  local pattern="${1:-}"
+  [[ -z "${pattern}" ]] && {
+    _ab_err "Usage: ab search <pattern>"
+    return 1
+  }
+
+  local autoload_map="${AB_ROOT_DIR}/generated/autoload.map"
+  if [[ ! -f "${autoload_map}" ]]; then
+    _ab_warn "autoload.map not found — run: ab build"
+    return 1
+  fi
+
+  printf "\n${_ab_color_cyan}Searching for: %s${_ab_color_reset}\n\n" "${pattern}"
+
+  local found=0
+  local line fn mod
+  while IFS='|' read -r fn mod; do
+    [[ "${fn}" =~ ^# ]] && continue
+    [[ -z "${fn}" || -z "${mod}" ]] && continue
+    if [[ "${fn}" == *"${pattern}"* || "${mod}" == *"${pattern}"* ]]; then
+      printf "  ${_ab_color_green}%-50s${_ab_color_reset}  ${_ab_color_yellow}[%s]${_ab_color_reset}\n" \
+        "${fn}" "${mod}"
+      found=$((found + 1))
+    fi
+  done <"${autoload_map}"
+
+  if [[ "${found}" -eq 0 ]]; then
+    _ab_warn "No functions matched: ${pattern}"
+    printf "  Hint: run 'ab build' to update the autoload map first\n\n"
+    return 1
+  else
+    printf "\n  ${_ab_color_cyan}Found: %d function(s)${_ab_color_reset}\n\n" "${found}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# RUN command — execute a script with the full AstraBash runtime pre-loaded
+# ---------------------------------------------------------------------------
+_ab_cmd_run() {
+  local script="${1:-}"
+  [[ -z "${script}" ]] && {
+    _ab_err "Usage: ab run <script> [args...]"
+    return 1
+  }
+  [[ ! -f "${script}" ]] && {
+    _ab_err "File not found: ${script}"
+    return 1
+  }
+  shift
+
+  # Inject runtime loader at the top
+  local tmpfile
+  tmpfile="$(mktemp /tmp/ab_run_XXXXXX.sh)"
+  # shellcheck disable=SC2064
+  trap "rm -f '${tmpfile}'" EXIT
+
+  cat >"${tmpfile}" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+AB_ROOT_DIR="${AB_ROOT_DIR}"
+AB_BOOT_MODE="\${AB_BOOT_MODE:-scan}"
+AB_PLUGINS_ENABLED="\${AB_PLUGINS_ENABLED:-0}"
+source "\${AB_ROOT_DIR}/astrabash.sh"
+source "${script}"
+EOF
+  bash "${tmpfile}" "$@"
+}
+
+# ---------------------------------------------------------------------------
+# INIT command — scaffold a new AstraBash project
+# ---------------------------------------------------------------------------
+_ab_cmd_init() {
+  local project_name="${1:-}"
+  [[ -z "${project_name}" ]] && {
+    _ab_err "Usage: ab init <project-name>"
+    return 1
+  }
+
+  local project_dir="${project_name}"
+  if [[ -d "${project_dir}" ]]; then
+    _ab_err "Directory already exists: ${project_dir}"
+    return 1
+  fi
+
+  _ab_info "Initializing AstraBash project: ${project_name}"
+
+  mkdir -p "${project_dir}"/{modules,scripts,tests,generated,docs,plugins}
+
+  # Copy runtime from current installation
+  cp -r "${AB_ROOT_DIR}/runtime" "${project_dir}/"
+  cp -r "${AB_ROOT_DIR}/astrabash.sh" "${project_dir}/"
+  cp "${AB_ROOT_DIR}/bin/ab" "${project_dir}/bin/" 2>/dev/null ||
+    {
+      mkdir -p "${project_dir}/bin"
+      cp "${AB_ROOT_DIR}/bin/ab" "${project_dir}/bin/"
+    }
+
+  # Touch generated dir
+  touch "${project_dir}/generated/.keep"
+
+  # Create README
+  cat >"${project_dir}/README.md" <<HEREDOC
+# ${project_name}
+
+An AstraBash project.
+
+## Usage
+
+\`\`\`bash
+source astrabash.sh
+ab::import str
+ab::str::upper "hello"
+\`\`\`
+
+## Development
+
+\`\`\`bash
+bin/ab build       # regenerate indexes
+bin/ab doctor      # check environment
+bin/ab test        # run tests
+bin/ab new module mymod   # scaffold a module
+\`\`\`
+HEREDOC
+
+  # Create example script
+  cat >"${project_dir}/scripts/hello.sh" <<'HEREDOC'
+#!/usr/bin/env bash
+# Example AstraBash script
+
+AB_BOOT_MODE="scan"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/astrabash.sh"
+
+ab::import str
+ab::import log
+
+ab::log::info "Hello from AstraBash!"
+result="$(ab::str::upper "hello world")"
+ab::log::success "Result: ${result}"
+HEREDOC
+  chmod +x "${project_dir}/scripts/hello.sh"
+
+  # Create example test
+  cat >"${project_dir}/tests/test_example.sh" <<'HEREDOC'
+#!/usr/bin/env bash
+# Example test suite
+
+AB_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+AB_BOOT_MODE="scan"
+AB_PLUGINS_ENABLED=0
+source "${AB_ROOT_DIR}/astrabash.sh"
+ab::import assert
+
+ab::assert::suite_begin "Example Tests"
+
+ab::assert::eq "1 + 1 = 2" "2" "$(( 1 + 1 ))"
+ab::assert::not_null "AB_VERSION is set" "${AB_VERSION:-}"
+ab::assert::matches "AB_VERSION format" "${AB_VERSION:-0.0.0}" '^[0-9]+\.[0-9]+\.[0-9]+$'
+
+ab::assert::suite_end
+ab::assert::report
+HEREDOC
+  chmod +x "${project_dir}/tests/test_example.sh"
+
+  _ab_ok "Project initialized: ${project_dir}/"
+  printf "\n  ${_ab_color_gray}Structure:${_ab_color_reset}\n"
+  printf "  %-30s  %s\n" "${project_name}/modules/" "Put your custom modules here"
+  printf "  %-30s  %s\n" "${project_name}/scripts/" "Entry-point scripts"
+  printf "  %-30s  %s\n" "${project_name}/tests/" "Test suites (test_*.sh)"
+  printf "  %-30s  %s\n" "${project_name}/plugins/" "Optional runtime plugins"
+  printf "  %-30s  %s\n" "${project_name}/generated/" "Auto-generated indexes (gitignore)"
+  printf "\n  ${_ab_color_cyan}Next: cd %s && bin/ab build && bin/ab doctor${_ab_color_reset}\n\n" "${project_name}"
+}
+
+# ---------------------------------------------------------------------------
+# LINT command — static analysis for AstraBash module files
+# ---------------------------------------------------------------------------
+_ab_cmd_lint() {
+  local target="${1:-${AB_ROOT_DIR}}"
+  local errors=0 warnings=0 files=0
+
+  printf "\n${_ab_color_cyan}Linting AstraBash sources: %s${_ab_color_reset}\n\n" "${target}"
+
+  local sh_file
+  while IFS= read -r -d '' sh_file; do
+    [[ "${sh_file}" == *"/.local/"* ]] && continue
+    [[ "${sh_file}" == *"/generated/"* ]] && continue
+    files=$((files + 1))
+
+    local file_errors=0 file_warnings=0 file_label="${sh_file#${AB_ROOT_DIR}/}"
+
+    # Check 1: bash syntax
+    if ! bash -n "${sh_file}" 2>/dev/null; then
+      printf "  ${_ab_color_red}✖ SYNTAX${_ab_color_reset}  %s — syntax error\n" "${file_label}"
+      errors=$((errors + 1))
+      file_errors=$((file_errors + 1))
+      continue
+    fi
+
+    # Check 2: source guard (all .sh module files should have a guard)
+    if [[ "${sh_file}" == */modules/* && "${sh_file}" != */manifest.sh ]]; then
+      if ! grep -q '_LOADED:-' "${sh_file}" 2>/dev/null; then
+        printf "  ${_ab_color_yellow}⚠ GUARD${_ab_color_reset}   %s — missing double-source guard\n" "${file_label}"
+        warnings=$((warnings + 1))
+        file_warnings=$((file_warnings + 1))
+      fi
+    fi
+
+    # Check 3: local -A (Zsh incompatible) — but NOT in compat.sh itself
+    if [[ "${sh_file}" != */compat.sh ]]; then
+      if grep -qn 'local -A ' "${sh_file}" 2>/dev/null; then
+        local linenos
+        linenos="$(grep -n 'local -A ' "${sh_file}" 2>/dev/null | awk -F: '{print $1}' | tr '\n' ',' | sed 's/,$//')"
+        printf "  ${_ab_color_yellow}⚠ COMPAT${_ab_color_reset}  %s — 'local -A' on line(s) %s (use compat layer)\n" \
+          "${file_label}" "${linenos}"
+        warnings=$((warnings + 1))
+        file_warnings=$((file_warnings + 1))
+      fi
+    fi
+
+    # Check 4: declare -g (Bash 4.2+ only)
+    if grep -qn 'declare -g ' "${sh_file}" 2>/dev/null; then
+      local linenos
+      linenos="$(grep -n 'declare -g ' "${sh_file}" 2>/dev/null | awk -F: '{print $1}' | tr '\n' ',' | sed 's/,$//')"
+      printf "  ${_ab_color_yellow}⚠ COMPAT${_ab_color_reset}  %s — 'declare -g' on line(s) %s (Bash 4.2+ only)\n" \
+        "${file_label}" "${linenos}"
+      warnings=$((warnings + 1))
+      file_warnings=$((file_warnings + 1))
+    fi
+
+    # Check 5: echo used for return values (should use printf)
+    local echo_count
+    echo_count="$(grep -c '^[[:space:]]*echo ' "${sh_file}" 2>/dev/null || echo 0)"
+    if ((echo_count > 5)); then
+      printf "  ${_ab_color_gray}ℹ STYLE${_ab_color_reset}   %s — %d echo calls (prefer printf)\n" \
+        "${file_label}" "${echo_count}"
+    fi
+
+    # Clean file output
+    if [[ "${file_errors}" -eq 0 && "${file_warnings}" -eq 0 ]]; then
+      printf "  ${_ab_color_green}✔${_ab_color_reset} %s\n" "${file_label}"
+    fi
+
+  done < <(find "${target}" -name "*.sh" -print0 2>/dev/null | sort -z)
+
+  printf "\n  Files checked : %d\n" "${files}"
+  printf "  Errors        : %d\n" "${errors}"
+  printf "  Warnings      : %d\n\n" "${warnings}"
+
+  if [[ "${errors}" -eq 0 && "${warnings}" -eq 0 ]]; then
+    printf "${_ab_color_green}All files clean${_ab_color_reset}\n\n"
+  elif [[ "${errors}" -eq 0 ]]; then
+    printf "${_ab_color_yellow}${warnings} warning(s) found${_ab_color_reset}\n\n"
+  else
+    printf "${_ab_color_red}${errors} error(s) found${_ab_color_reset}\n\n"
+    return 1
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# GRAPH command — show module dependency graph
+# ---------------------------------------------------------------------------
+_ab_cmd_graph() {
+  local module="${1:-}"
+  local modules_dir="${AB_ROOT_DIR}/modules"
+
+  # Load all manifests into local arrays
+  local -a all_ids=()
+  local -a all_deps=()
+  local mf id deps
+
+  while IFS= read -r -d '' mf; do
+    local mid mdeps
+    eval "$(
+      source "${mf}" 2>/dev/null
+      printf 'mid=%q; mdeps=%q' \
+        "${AB_MODULE_ID:-}" "${AB_MODULE_DEPS[*]:-}"
+    )"
+    [[ -z "${mid}" ]] && continue
+    all_ids+=("${mid}")
+    all_deps+=("${mdeps}")
+  done < <(find "${modules_dir}" -name "manifest.sh" -print0 2>/dev/null | sort -z)
+
+  if [[ -n "${module}" ]]; then
+    # Single module tree
+    local found=0 i
+    for ((i = 0; i < ${#all_ids[@]}; i++)); do
+      [[ "${all_ids[$i]}" == "${module}" ]] && {
+        found=1
+        break
+      }
+    done
+    if [[ "${found}" -eq 0 ]]; then
+      _ab_err "Module not found: ${module}"
+      return 1
+    fi
+
+    printf "\n${_ab_color_cyan}Dependency tree: %s${_ab_color_reset}\n" "${module}"
+    _ab_graph_node "${module}" "" 0 all_ids all_deps
+    printf '\n'
+  else
+    # Full graph summary
+    printf "\n${_ab_color_cyan}Module Dependency Graph${_ab_color_reset}\n\n"
+    local i
+    for ((i = 0; i < ${#all_ids[@]}; i++)); do
+      local mid="${all_ids[$i]}" mdeps="${all_deps[$i]}"
+      printf "  ${_ab_color_yellow}%-20s${_ab_color_reset}" "${mid}"
+      if [[ -z "${mdeps}" ]]; then
+        printf "  ${_ab_color_gray}(no deps)${_ab_color_reset}\n"
+      else
+        printf "  → %s\n" "${mdeps}"
+      fi
+    done
+    printf '\n'
+  fi
+}
+
+_ab_graph_node() {
+  local id="$1" prefix="$2" depth="$3"
+  local -n _ids="$4" _deps_arr="$5"
+  local max_depth=8
+  ((depth > max_depth)) && {
+    printf '%s  ...\n' "${prefix}"
+    return
+  }
+
+  local deps="" i
+  for ((i = 0; i < ${#_ids[@]}; i++)); do
+    [[ "${_ids[$i]}" == "${id}" ]] && {
+      deps="${_deps_arr[$i]}"
+      break
+    }
+  done
+
+  printf '%b%s\033[0m\n' "\033[0;37m${prefix}" "${id}"
+
+  local -a dep_list=()
+  local d
+  for d in ${deps}; do dep_list+=("${d}"); done
+
+  for ((i = 0; i < ${#dep_list[@]}; i++)); do
+    local child="${dep_list[$i]}"
+    local child_prefix
+    if ((i < ${#dep_list[@]} - 1)); then
+      child_prefix="${prefix}├─ "
+    else
+      child_prefix="${prefix}└─ "
+    fi
+    _ab_graph_node "${child}" "${child_prefix}" $((depth + 1)) _ids _deps_arr
+  done
+}
+
+# ---------------------------------------------------------------------------
+# UPGRADE command — alias for build (semantic difference: also checks outdated)
+# ---------------------------------------------------------------------------
+_ab_cmd_upgrade() {
+  printf "\n${_ab_color_cyan}Upgrading AstraBash generated assets...${_ab_color_reset}\n"
+
+  # Show what's currently there
+  local map="${AB_ROOT_DIR}/generated/autoload.map"
+  if [[ -f "${map}" ]]; then
+    local old_count
+    old_count="$(grep -c '|' "${map}" 2>/dev/null || echo 0)"
+    printf "  Current autoload.map: %d entries\n" "${old_count}"
+  fi
+
+  _ab_cmd_build --clean "$@"
+
+  local new_count
+  new_count="$(grep -c '|' "${map}" 2>/dev/null || echo 0)"
+  printf "  New autoload.map: %d entries\n\n" "${new_count}"
+  _ab_ok "Upgrade complete"
+}
+
+# ---------------------------------------------------------------------------
+# VALIDATE command
+# ---------------------------------------------------------------------------
+_ab_cmd_validate() {
+  local errors=0 checked=0
+  printf "\n${_ab_color_cyan}Validating manifests...${_ab_color_reset}\n\n"
+
+  while IFS= read -r -d '' mf; do
+    checked=$((checked + 1))
+    local id ver exports
+    eval "$(
+      source "${mf}" 2>/dev/null
+      printf 'id=%q; ver=%q; exports=%q' \
+        "${AB_MODULE_ID:-}" "${AB_MODULE_VERSION:-}" "${AB_MODULE_EXPORTS[*]:-}"
+    )"
+
+    local ok=1
+    [[ -z "${id}" ]] && {
+      _ab_err "  ${mf}: missing AB_MODULE_ID"
+      ok=0
+    }
+    [[ -z "${ver}" ]] && {
+      _ab_err "  ${mf}: missing AB_MODULE_VERSION"
+      ok=0
+    }
+    [[ -z "${exports}" ]] && {
+      _ab_err "  ${mf}: missing AB_MODULE_EXPORTS"
+      ok=0
+    }
+
+    if [[ "${ok}" == "1" ]]; then
+      _ab_ok "  ${id} v${ver}"
+    else
+      errors=$((errors + 1))
+    fi
+  done < <(find "${AB_ROOT_DIR}/modules" -name "manifest.sh" -print0 2>/dev/null | sort -z)
+
+  printf "\n  Checked: %d  Errors: %d\n\n" "${checked}" "${errors}"
+  return $((errors > 0 ? 1 : 0))
+}
+
+# ---------------------------------------------------------------------------
+# REPL command — interactive AstraBash shell
+# ---------------------------------------------------------------------------
+_ab_cmd_repl() {
+  _ab_info "Starting AstraBash REPL (v${AB_CLI_VERSION})"
+  printf '%b  Type %bhelp%b for commands, %bexit%b or Ctrl-D to quit%b\n' \
+    "${_ab_color_cyan}" "${_ab_color_bold}" "${_ab_color_cyan}" \
+    "${_ab_color_bold}" "${_ab_color_cyan}" "${_ab_color_reset}"
+
+  # Source the runtime in a subshell that reads lines interactively
+  export AB_BOOT_MODE="${AB_BOOT_MODE:-fast}"
+  export AB_PLUGINS_ENABLED="${AB_PLUGINS_ENABLED:-1}"
+
+  bash --rcfile <(
+    cat <<'RCEOF'
+set +euo pipefail 2>/dev/null || true
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd 2>/dev/null)" || SCRIPT_DIR="."
+source "${AB_ROOT_DIR}/astrabash.sh" 2>/dev/null || true
+
+_ab_repl_help() {
+  printf '\nAstraBash REPL commands:\n'
+  printf '  import <module>       — load a module (e.g. import str)\n'
+  printf '  list                  — list available modules\n'
+  printf '  loaded                — list loaded modules\n'
+  printf '  inspect <module>      — show module info\n'
+  printf '  help                  — show this help\n'
+  printf '  exit / quit           — exit REPL\n\n'
+}
+
+import()  { ab::import "$@"; }
+list()    { ab::registry::list_modules 2>/dev/null | tr ' ' '\n'; }
+loaded()  { ab::registry::list_loaded  2>/dev/null | tr ' ' '\n'; }
+inspect() { AB_ROOT_DIR="${AB_ROOT_DIR}" bash "${AB_ROOT_DIR}/bin/ab" inspect "$@" 2>/dev/null; }
+help()    { _ab_repl_help; }
+
+export PS1='\[\033[1;36m\]astrabash>\[\033[0m\] '
+RCEOF
+  ) -i
+}
+
+# ---------------------------------------------------------------------------
+# WATCH-MODE command — rebuild on source changes
+# ---------------------------------------------------------------------------
+_ab_cmd_watch_mode() {
+  local interval="${1:-2}"
+  _ab_info "watch-mode: monitoring sources (interval=${interval}s) — Ctrl-C to stop"
+  printf '%b  Watching: runtime/*.sh  modules/**/*.sh  modules/**/manifest.sh%b\n' \
+    "${_ab_color_gray}" "${_ab_color_reset}"
+
+  local last_hash="" cur_hash rebuild_count=0
+
+  while true; do
+    cur_hash="$(find "${AB_ROOT_DIR}/runtime" "${AB_ROOT_DIR}/modules" \
+      -name '*.sh' 2>/dev/null | sort | xargs md5sum 2>/dev/null | md5sum | cut -d' ' -f1)"
+
+    if [[ "${cur_hash}" != "${last_hash}" ]] && [[ -n "${last_hash}" ]]; then
+      rebuild_count=$((rebuild_count + 1))
+      printf '\n%b[watch-mode] change detected — rebuilding (#%d)...%b\n' \
+        "${_ab_color_yellow}" "${rebuild_count}" "${_ab_color_reset}"
+      if bash "${AB_ROOT_DIR}/bin/ab" build --quiet 2>&1; then
+        printf '%b[watch-mode] rebuild OK%b\n' "${_ab_color_green}" "${_ab_color_reset}"
+      else
+        printf '%b[watch-mode] rebuild FAILED%b\n' "${_ab_color_red:-\033[0;31m}" "${_ab_color_reset}"
+      fi
+    fi
+
+    last_hash="${cur_hash}"
+    sleep "${interval}" 2>/dev/null || sleep 2
+  done
+}
+
+# ---------------------------------------------------------------------------
+# PROFILE command
+# ---------------------------------------------------------------------------
+_ab_cmd_profile() {
+  local script="${1:-}"
+  [[ -z "${script}" ]] && {
+    _ab_err "Usage: ab profile <script>"
+    return 1
+  }
+  [[ ! -f "${script}" ]] && {
+    _ab_err "File not found: ${script}"
+    return 1
+  }
+
+  AB_PROFILER_ENABLED=1 AB_RUNTIME_DEBUG=1 bash "${script}"
+}
+
+# ---------------------------------------------------------------------------
+# BENCH command
+# ---------------------------------------------------------------------------
+_ab_cmd_bench() {
+  _ab_info "Running benchmark suite..."
+  local bench_dir="${AB_ROOT_DIR}/tests"
+  local bench_files=()
+  while IFS= read -r -d '' f; do
+    bench_files+=("${f}")
+  done < <(find "${bench_dir}" -name "bench_*.sh" -print0 2>/dev/null)
+
+  if [[ ${#bench_files[@]} -eq 0 ]]; then
+    _ab_warn "No benchmark files found (tests/bench_*.sh)"
+    return 0
+  fi
+
+  for f in "${bench_files[@]}"; do
+    _ab_step "Running: ${f}"
+    bash "${f}" || _ab_warn "Benchmark failed: ${f}"
+  done
+}
+
+# ---------------------------------------------------------------------------
+# TEST command
+# ---------------------------------------------------------------------------
+_ab_cmd_test() {
+  local pattern="${1:-}"
+  _ab_info "Running test suite..."
+  local tests_dir="${AB_ROOT_DIR}/tests"
+  local test_passed=0 test_failed=0
+
+  while IFS= read -r -d '' tf; do
+    [[ -n "${pattern}" ]] && [[ "${tf}" != *"${pattern}"* ]] && continue
+    _ab_step "Running: ${tf#${AB_ROOT_DIR}/}"
+    if bash "${tf}" 2>&1; then
+      test_passed=$((test_passed + 1))
+    else
+      _ab_err "FAILED: ${tf}"
+      test_failed=$((test_failed + 1))
+    fi
+  done < <(find "${tests_dir}" -name "test_*.sh" -print0 2>/dev/null)
+
+  printf "\n  Tests passed: %d  Failed: %d\n\n" "${test_passed}" "${test_failed}"
+  return $((test_failed > 0 ? 1 : 0))
+}
+
+# ---------------------------------------------------------------------------
+# HEALTH command — quick runtime health check
+# ---------------------------------------------------------------------------
+_ab_cmd_health() {
+  local verbose=0
+  [[ "${1:-}" == "-v" || "${1:-}" == "--verbose" ]] && verbose=1
+
+  local issues=0
+  local -a checks=()
+
+  # Check core runtime files
+  local rf
+  for rf in compat registry error cache profiler events capability manifest resolver autoload plugin kernel; do
+    local path="${AB_ROOT_DIR}/runtime/${rf}.sh"
+    if [[ -f "${path}" ]]; then
+      [[ "${verbose}" == "1" ]] && printf "  ${_ab_color_green}OK${_ab_color_reset}  runtime/%s.sh\n" "${rf}"
+    else
+      printf "  ${_ab_color_red}MISS${_ab_color_reset}  runtime/%s.sh (not found)\n" "${rf}" >&2
+      issues=$((issues + 1))
+    fi
+  done
+
+  # Check generated assets
+  local asset
+  for asset in autoload.map manifests.cache; do
+    local path="${AB_ROOT_DIR}/generated/${asset}"
+    if [[ -f "${path}" ]]; then
+      [[ "${verbose}" == "1" ]] && printf "  ${_ab_color_green}OK${_ab_color_reset}  generated/%s\n" "${asset}"
+    else
+      printf "  ${_ab_color_yellow}WARN${_ab_color_reset}  generated/%s not found — run 'ab generate'\n" "${asset}"
+      issues=$((issues + 1))
+    fi
+  done
+
+  # Check modules directory
+  local mod_count
+  mod_count="$(find "${AB_ROOT_DIR}/modules" -name "manifest.sh" 2>/dev/null | wc -l | tr -d ' ')"
+  if ((mod_count > 0)); then
+    [[ "${verbose}" == "1" ]] && printf "  ${_ab_color_green}OK${_ab_color_reset}  modules: %d registered\n" "${mod_count}"
+  else
+    printf "  ${_ab_color_red}FAIL${_ab_color_reset}  no modules found in modules/\n" >&2
+    issues=$((issues + 1))
+  fi
+
+  # Check bin/ab itself is executable
+  if [[ -x "${AB_ROOT_DIR}/bin/ab" ]]; then
+    [[ "${verbose}" == "1" ]] && printf "  ${_ab_color_green}OK${_ab_color_reset}  bin/ab is executable\n"
+  else
+    printf "  ${_ab_color_yellow}WARN${_ab_color_reset}  bin/ab is not executable (run: chmod +x bin/ab)\n"
+    issues=$((issues + 1))
+  fi
+
+  printf '\n'
+  if [[ "${issues}" -eq 0 ]]; then
+    printf "${_ab_color_green}✓ AstraBash v%s — All checks passed${_ab_color_reset}\n" "${AB_CLI_VERSION}"
+    return 0
+  else
+    printf "${_ab_color_yellow}⚠ AstraBash v%s — %d issue(s) found${_ab_color_reset}\n" "${AB_CLI_VERSION}" "${issues}" >&2
+    return 1
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# CHANGELOG command — show recent history
+# ---------------------------------------------------------------------------
+_ab_cmd_changelog() {
+  local n="${1:-20}"
+  if command -v git &>/dev/null && [[ -d "${AB_ROOT_DIR}/.git" ]]; then
+    printf "${_ab_color_cyan}AstraBash — Recent Changes (last %d commits)${_ab_color_reset}\n\n" "${n}"
+    git -C "${AB_ROOT_DIR}" log \
+      --oneline \
+      --decorate \
+      --color=auto \
+      -"${n}" 2>/dev/null
+  elif [[ -f "${AB_ROOT_DIR}/CHANGELOG.md" ]]; then
+    printf "${_ab_color_cyan}AstraBash — CHANGELOG${_ab_color_reset}\n\n"
+    head -n 80 "${AB_ROOT_DIR}/CHANGELOG.md"
+  else
+    _ab_warn "No git history or CHANGELOG.md available in ${AB_ROOT_DIR}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Utility
+# ---------------------------------------------------------------------------
+_ab_hrtime_ms() {
+  if [[ "${BASH_VERSINFO[0]:-0}" -ge 5 ]]; then
+    local _er="${EPOCHREALTIME}"
+    printf '%d' "$((${_er/./} / 1000))"
+  else
+    date +%s%3N 2>/dev/null || printf '%d' "$(($(date +%s 2>/dev/null || printf '0') * 1000))"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Main dispatcher
+# ---------------------------------------------------------------------------
+main() {
+  local cmd="${1:-help}"
+  shift || true
+
+  # Global flags (strip flags before dispatching; unknown tokens are left for subcommands)
+  local -a _remaining=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --no-color) _ab_color_red="" _ab_color_green="" _ab_color_yellow="" \
+        _ab_color_cyan="" _ab_color_gray="" _ab_color_bold="" \
+        _ab_color_reset="" ;;
+      --debug) set -x ;;
+      *) _remaining+=("$1") ;;
+    esac
+    shift
+  done
+  set -- "${_remaining[@]+"${_remaining[@]}"}"
+
+  case "${cmd}" in
+    build) _ab_cmd_build "$@" ;;
+    generate | gen) _ab_cmd_generate "$@" ;;
+    bundle) _ab_cmd_bundle "$@" ;;
+    doctor) _ab_cmd_doctor "$@" ;;
+    validate) _ab_cmd_validate "$@" ;;
+    optimize) _ab_cmd_optimize "$@" ;;
+    list) _ab_cmd_list "$@" ;;
+    inspect) _ab_cmd_inspect "$@" ;;
+    profile) _ab_cmd_profile "$@" ;;
+    bench) _ab_cmd_bench "$@" ;;
+    test) _ab_cmd_test "$@" ;;
+    search) _ab_cmd_search "$@" ;;
+    run) _ab_cmd_run "$@" ;;
+    init) _ab_cmd_init "$@" ;;
+    lint) _ab_cmd_lint "$@" ;;
+    graph) _ab_cmd_graph "$@" ;;
+    upgrade) _ab_cmd_upgrade "$@" ;;
+    new)
+      local sub="${1:-}"
+      shift || true
+      case "${sub}" in
+        module) _ab_cmd_new_module "$@" ;;
+        plugin) _ab_cmd_new_plugin "$@" ;;
+        *) _ab_err "Unknown scaffold target: ${sub} (use: module, plugin)" ;;
+      esac
+      ;;
+    health) _ab_cmd_health "$@" ;;
+    changelog) _ab_cmd_changelog "$@" ;;
+    repl) _ab_cmd_repl "$@" ;;
+    watch-mode) _ab_cmd_watch_mode "$@" ;;
+    deps) _ab_cmd_graph "$@" ;;
+    info)
+      printf "${_ab_color_cyan}AstraBash CLI v%s${_ab_color_reset}\n" "${AB_CLI_VERSION}"
+      printf "  Root:    %s\n" "${AB_ROOT_DIR}"
+      local mod_count
+      mod_count="$(find "${AB_ROOT_DIR}/modules" -name "manifest.sh" 2>/dev/null | wc -l | tr -d ' ')"
+      printf "  Modules: %s\n" "${mod_count}"
+      local runtime_count
+      runtime_count="$(find "${AB_ROOT_DIR}/runtime" -name "*.sh" 2>/dev/null | wc -l | tr -d ' ')"
+      printf "  Runtime: %s subsystems\n" "${runtime_count}"
+      local map="${AB_ROOT_DIR}/generated/autoload.map"
+      if [[ -f "${map}" ]]; then
+        local fn_count
+        fn_count="$(grep -c '|' "${map}" 2>/dev/null || echo 0)"
+        printf "  Autoload: %s functions indexed\n" "${fn_count}"
+      fi
+      ;;
+    version | -v | --version)
+      printf "AstraBash v%s\n" "${AB_CLI_VERSION}"
+      ;;
+    help | -h | --help | "")
+      _ab_help
+      ;;
+    *)
+      _ab_err "Unknown command: ${cmd}"
+      printf "Run 'ab help' for usage.\n"
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"
