@@ -35,7 +35,7 @@ _t_hdr() { printf '\n\033[1;33m── %s ──\033[0m\n' "$1"; }
 _is_nonempty() { test -n "$1"; }
 _is_gt0() { test "${1}" -gt 0; }
 _is_gt() { test "${1}" -gt "${2}"; }
-_has_ext() { printf '%s' "$1" | grep -q "${2}$"; }
+_has_ext() { [[ "$1" == *"$2" ]]; }
 _is_dir() { test -d "$1"; }
 _is_file() { test -f "$1"; }
 
@@ -147,7 +147,7 @@ printf 'b\n' >"${_TMP_DIR}/find_dir/b.txt"
 
 FOUND="$(ab::file::find "${_TMP_DIR}/find_dir" "*.txt")"
 _t_true "find: returns results" test -n "${FOUND}"
-_t_true "find: finds a.txt" printf '%s\n' "${FOUND}" | grep -q "a.txt"
+[[ "${FOUND}" == *"a.txt"* ]] && _t_ok "find: finds a.txt" || _t_fail "find: finds a.txt" "contains 'a.txt'" "not found in: ${FOUND:0:60}"
 
 printf 'line1\nline2\nline3\nline4\nline5\n' >"${_TMP_DIR}/multi.txt"
 _t_eq "head: 2 lines" "2" "$(ab::file::head "${_TMP_DIR}/multi.txt" 2 | wc -l | tr -d ' ')"
@@ -155,6 +155,18 @@ _t_eq "tail: 2 lines" "2" "$(ab::file::tail "${_TMP_DIR}/multi.txt" 2 | wc -l | 
 
 GREP_RES="$(ab::file::grep "line3" "${_TMP_DIR}/multi.txt")"
 _t_eq "grep: finds match" "line3" "${GREP_RES}"
+
+# ---------------------------------------------------------------------------
+_t_hdr "Lock ownership (BASHPID)"
+
+# file::lock records the real current-process PID (BASHPID). When locking
+# from a subshell the record must differ from the parent's $$.
+_lock_target="${_TMP_DIR}/lockme.dat"
+( ab::file::lock "${_lock_target}" ) 2>/dev/null || true
+_lock_pid_written="$(cat "${_lock_target}.lock" 2>/dev/null || printf '')"
+[[ "${_lock_pid_written}" =~ ^[0-9]+$ ]] && _t_ok "file::lock: writes numeric owner pid" || _t_fail "file::lock: numeric pid" "numeric" "${_lock_pid_written:-empty}"
+[[ "${_lock_pid_written}" != "$$" ]] && _t_ok "file::lock: records subshell BASHPID (not $$)" || _t_fail "file::lock: subshell pid" "BASHPID of subshell (!= $$)" "${_lock_pid_written}"
+rm -f "${_lock_target}.lock"
 
 # ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'

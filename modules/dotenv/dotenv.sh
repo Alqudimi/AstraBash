@@ -195,7 +195,9 @@ ab::dotenv::set() {
 
   [[ ! -f "${file}" ]] && touch "${file}"
 
-  local tmp_file="${file}.ab_tmp.$$"
+  # Per-process tmp name (BASHPID) prevents collisions when two subshells of
+  # the same shell write to the same file concurrently.
+  local tmp_file="${file}.ab_tmp.${BASHPID:-${$}}"
   local found=0
 
   while IFS= read -r line || [[ -n "${line}" ]]; do
@@ -227,7 +229,7 @@ ab::dotenv::unset() {
   local file="$1" key="$2"
   [[ ! -f "${file}" ]] && return 0
 
-  local tmp_file="${file}.ab_tmp.$$"
+  local tmp_file="${file}.ab_tmp.${BASHPID:-${$}}"
   while IFS= read -r line || [[ -n "${line}" ]]; do
     local lkey="${line%%=*}"
     lkey="${lkey#export }"

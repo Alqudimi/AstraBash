@@ -153,17 +153,18 @@ ab::proc::children() {
 }
 
 ab::proc::parent() {
-  local pid="${1:-$$}"
+  # Default to the real current process (BASHPID), not the originating shell.
+  local pid="${1:-${BASHPID:-${$}}}"
   ps -o ppid= -p "${pid}" 2>/dev/null | tr -d ' '
 }
 
 ab::proc::cpu_pct() {
-  local pid="${1:-$$}"
+  local pid="${1:-${BASHPID:-${$}}}"
   ps -o %cpu= -p "${pid}" 2>/dev/null | tr -d ' '
 }
 
 ab::proc::mem_pct() {
-  local pid="${1:-$$}"
+  local pid="${1:-${BASHPID:-${$}}}"
   ps -o %mem= -p "${pid}" 2>/dev/null | tr -d ' '
 }
 
@@ -195,7 +196,10 @@ ab::proc::lock_pid() {
     fi
     rm -f "${pidfile}"
   fi
-  printf '%d' "$$" >"${pidfile}"
+  # Record the real current-process PID (BASHPID). '$$' inside subshells or
+  # command substitutions would point at the parent shell, breaking the
+  # singleton guard for the actual process holding the lock.
+  printf '%d' "${BASHPID:-${$}}" >"${pidfile}"
 }
 
 ab::proc::release_pid() {

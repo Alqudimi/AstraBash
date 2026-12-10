@@ -102,7 +102,9 @@ ab::store::set() {
   dir="$(dirname "${file}")"
   [[ -d "${dir}" ]] || mkdir -p "${dir}" 2>/dev/null || return 1
 
-  local tmp="${file}.tmp.$$"
+  # Per-process tmp name (BASHPID) prevents collisions between concurrent
+  # subshells of the same shell writing the same key.
+  local tmp="${file}.tmp.${BASHPID:-${$}}"
   printf '%s\n%s' "${expiry}" "${value}" >"${tmp}" 2>/dev/null &&
     mv "${tmp}" "${file}" 2>/dev/null || {
     rm -f "${tmp}" 2>/dev/null

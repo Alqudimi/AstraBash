@@ -178,7 +178,9 @@ ab::file::lock() {
     return 1
   fi
 
-  printf '%d' "$$" >"${lock_file}"
+  # Record the real current-process PID (BASHPID). '$$' would write the parent
+  # shell's PID when called inside a subshell/command substitution.
+  printf '%d' "${BASHPID:-${$}}" >"${lock_file}"
   _AB_FILE_LOCKS["${path}"]="${lock_file}"
 }
 

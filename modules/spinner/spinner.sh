@@ -238,7 +238,8 @@ ab::spinner::is_running() {
 ab::spinner::run_with() {
   local label="$1"
   shift
-  local id="_ab_run_$$"
+  # BASHPID keeps the id unique even when run_with is called from a subshell.
+  local id="_ab_run_${BASHPID:-${$}}"
   ab::spinner::start "${id}" "${label}"
   local rc=0
   "$@" 2>/dev/null || rc=$?

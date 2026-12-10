@@ -130,6 +130,19 @@ sleep 0.1 2>/dev/null || true
 _t_false "signal TERM: process gone" ab::proc::is_running "${_SIG_PID}"
 
 # ---------------------------------------------------------------------------
+_t_hdr "PID files (BASHPID)"
+
+# lock_pid must record the real current process (BASHPID), not the parent
+# shell's $$ — inside a subshell the two differ.
+_lockpid_file="${TMPDIR:-/tmp}/ab_test_lockpid.$$"
+( ab::proc::lock_pid "${_lockpid_file}" ) 2>/dev/null || true
+_written_pid="$(cat "${_lockpid_file}" 2>/dev/null || printf '')"
+[[ "${_written_pid}" =~ ^[0-9]+$ ]] && _t_ok "lock_pid: writes a numeric pid" || _t_fail "lock_pid: numeric pid" "numeric" "${_written_pid:-empty}"
+[[ "${_written_pid}" != "$$" ]] && _t_ok "lock_pid: records subshell BASHPID (not $$)" || _t_fail "lock_pid: subshell pid" "BASHPID of subshell (!= $$)" "${_written_pid}"
+ab::proc::release_pid "${_lockpid_file}"
+[[ ! -f "${_lockpid_file}" ]] && _t_ok "release_pid: removes pidfile" || _t_fail "release_pid: removes pidfile" "absent" "still present"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"
