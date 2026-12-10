@@ -125,10 +125,13 @@ ab::cli::add_command "start" "_handler_start" "Start the service"
 
 HELP_OUT="$(ab::cli::help 2>/dev/null)"
 _t_true "help: non-empty" _is_nonempty "${HELP_OUT}"
-_t_true "help: contains app name" printf '%s\n' "${HELP_OUT}" | grep -qi "testapp"
+# Bash-native substring checks (no pipeline): the old `printf | grep -q` form
+# fed grep the PASS banner instead of the variable and risked SIGPIPE deaths
+# under set -e -o pipefail.
+[[ "${HELP_OUT,,}" == *"testapp"* ]] && _t_ok "help: contains app name" || _t_fail "help: contains app name" "contains 'testapp'" "not found in: ${HELP_OUT:0:60}"
 
 VER_OUT="$(ab::cli::version 2>/dev/null)"
-_t_true "version: contains version" printf '%s\n' "${VER_OUT}" | grep -q "2.5.0"
+[[ "${VER_OUT}" == *"2.5.0"* ]] && _t_ok "version: contains version" || _t_fail "version: contains version" "contains '2.5.0'" "not found in: ${VER_OUT:0:60}"
 
 USAGE_OUT="$(ab::cli::usage 2>/dev/null)"
 _t_true "usage: non-empty" _is_nonempty "${USAGE_OUT}"
@@ -137,7 +140,7 @@ _t_true "usage: non-empty" _is_nonempty "${USAGE_OUT}"
 _t_hdr "error helper"
 
 ERR_OUT="$(ab::cli::error "something went wrong" 2>&1 || true)"
-_t_true "error: contains message" printf '%s\n' "${ERR_OUT}" | grep -qi "went wrong"
+[[ "${ERR_OUT,,}" == *"went wrong"* ]] && _t_ok "error: contains message" || _t_fail "error: contains message" "contains 'went wrong'" "not found in: ${ERR_OUT:0:60}"
 
 # ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'

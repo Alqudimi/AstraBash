@@ -35,7 +35,7 @@ _t_hdr() { printf '\n\033[1;33m── %s ──\033[0m\n' "$1"; }
 
 _is_nonempty() { test -n "$1"; }
 _len_eq() { test "${#1}" -eq "$2"; }
-_is_hex() { printf '%s' "$1" | grep -qE '^[0-9a-f]+$'; }
+_is_hex() { [[ "$1" =~ ^[0-9a-f]+$ ]]; }
 _int_eq() { test "${1}" -eq "${2}"; }
 _has_dashes() {
   local n

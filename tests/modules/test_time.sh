@@ -40,8 +40,8 @@ _ge() { test "$1" -ge "$2"; }
 _le() { test "$1" -le "$2"; }
 _in_range() { test "$1" -ge "$2" && test "$1" -le "$3"; }
 _is_nonempty() { test -n "$1"; }
-_contains() { printf '%s' "$1" | grep -qF "$2"; }
-_matches_year() { printf '%s' "$1" | grep -qE '^20[0-9]{2}$'; }
+_contains() { [[ "$1" == *"$2"* ]]; }
+_matches_year() { [[ "$1" =~ ^20[0-9]{2}$ ]]; }
 _is_4digits() { [[ "${#1}" -eq 4 ]] && [[ "$1" =~ ^[0-9]+$ ]]; }
 
 AB_BOOT_MODE="fast"

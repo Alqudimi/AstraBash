@@ -100,9 +100,28 @@ if [[ ${#TEST_FILES[@]} -eq 0 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Millisecond clock
+# GNU date supports %3N (ms); some implementations (BSD/busybox) emit a
+# literal 'N' or fail. Validate that the output is numeric with millisecond
+# precision before trusting it, otherwise fall back to seconds padded to ms.
+# The previous code appended '000' unconditionally to the %3N output,
+# inflating every duration by a factor of 1000 (e.g. 42s shown as 41,614,000ms).
+# ---------------------------------------------------------------------------
+_runner_now_ms() {
+  local ts
+  ts="$(date +%s%3N 2>/dev/null)" || ts=""
+  if [[ "${ts}" =~ ^[0-9]{13,}$ ]]; then
+    printf '%s' "${ts}"
+  else
+    ts="$(date +%s 2>/dev/null)" || ts="0"
+    printf '%s000' "${ts}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # Header
 # ---------------------------------------------------------------------------
-START_TIME="$(date +%s%3N 2>/dev/null || date +%s)000"
+START_TIME="$(_runner_now_ms)"
 
 if [[ "${TAP_MODE}" == "0" ]]; then
   printf '\n%b══ AstraBash Test Runner ══%b\n' "${_C_CYAN}${_C_BOLD}" "${_C_RESET}"
@@ -262,7 +281,7 @@ fi
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
-END_TIME="$(date +%s%3N 2>/dev/null || date +%s)000"
+END_TIME="$(_runner_now_ms)"
 ELAPSED_MS=$(((END_TIME - START_TIME)))
 [[ "${ELAPSED_MS}" -lt 0 ]] && ELAPSED_MS=0
 

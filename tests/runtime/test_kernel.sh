@@ -152,8 +152,8 @@ _t_assert_false "cache_delete" ab::registry::cache_has "testkey"
 ab::registry::event_subscribe "TEST_EVENT" "handler_fn_1"
 ab::registry::event_subscribe "TEST_EVENT" "handler_fn_2"
 HANDLERS="$(ab::registry::event_handlers "TEST_EVENT")"
-_t_assert_true "event_subscribe handler1" printf '%s\n' "${HANDLERS}" | grep -q "handler_fn_1"
-_t_assert_true "event_subscribe handler2" printf '%s\n' "${HANDLERS}" | grep -q "handler_fn_2"
+[[ "${HANDLERS}" == *"handler_fn_1"* ]] && _t_ok "event_subscribe handler1" || _t_fail "event_subscribe handler1" "contains 'handler_fn_1'" "not found in: ${HANDLERS:0:60}"
+[[ "${HANDLERS}" == *"handler_fn_2"* ]] && _t_ok "event_subscribe handler2" || _t_fail "event_subscribe handler2" "contains 'handler_fn_2'" "not found in: ${HANDLERS:0:60}"
 
 # ---------------------------------------------------------------------------
 # Test: Error System

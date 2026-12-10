@@ -42,10 +42,21 @@ _t_nonempty() {
 }
 _t_contains() {
   local name="$1" haystack="$2" needle="$3"
-  if printf '%s' "${haystack}" | grep -q "${needle}" 2>/dev/null; then
+  # Bash-native LITERAL substring match (no pipeline) — avoids SIGPIPE
+  # flakiness under set -o pipefail. For regex assertions use _t_regex.
+  if [[ "${haystack}" == *"${needle}"* ]]; then
     _t_ok "${name}"
   else
     _t_fail "${name}" "contains '${needle}'" "not found in: ${haystack:0:60}"
+  fi
+}
+_t_regex() {
+  local name="$1" haystack="$2" pattern="$3"
+  # Bash-native regex match (no pipeline) — same SIGPIPE rationale.
+  if [[ "${haystack}" =~ ${pattern} ]]; then
+    _t_ok "${name}"
+  else
+    _t_fail "${name}" "matches '${pattern}'" "not found in: ${haystack:0:60}"
   fi
 }
 
@@ -125,7 +136,7 @@ _t_hdr "Box"
 
 BOX_OUT="$(ab::ui::box "Hello Box" 40 2>/dev/null)"
 _t_contains "box: contains title text" "${BOX_OUT}" "Hello Box"
-_t_contains "box: has border chars" "${BOX_OUT}" "[-+]"
+_t_contains "box: has border chars" "${BOX_OUT}" "+"
 
 # ---------------------------------------------------------------------------
 _t_hdr "Banner"
@@ -154,11 +165,11 @@ _t_contains "list bullet: contains beta" "${LIST_BULLET}" "beta"
 _t_contains "list bullet: contains gamma" "${LIST_BULLET}" "gamma"
 
 LIST_NUM="$(ab::ui::list "_items" "numbered" 2>/dev/null)"
-_t_contains "list numbered: has numbers" "${LIST_NUM}" "[1-9]\."
+_t_regex "list numbered: has numbers" "${LIST_NUM}" "[1-9]\."
 
 LIST_DASH="$(ab::ui::list "_items" "dash" 2>/dev/null)"
 _t_contains "list dash: contains alpha" "${LIST_DASH}" "alpha"
-_t_contains "list dash: has dash marker" "${LIST_DASH}" "^[[:space:]]*-"
+_t_regex "list dash: has dash marker" "${LIST_DASH}" "^[[:space:]]*-"
 
 # ---------------------------------------------------------------------------
 _t_hdr "Progress Bar"

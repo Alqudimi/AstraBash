@@ -113,7 +113,14 @@ STRUCTURED_OUT="$(
   ab::log::set_format "structured"
   ab::log::info "structured test" 2>/dev/null
 )"
-_t_true "structured: stdout has level=" printf '%s' "${STRUCTURED_OUT}" | grep -q "level="
+# Bash-native substring check (no pipeline). The old `printf | grep -q` form
+# matched the PASS banner text itself ("... has level="), making this test
+# vacuously true regardless of the actual log output.
+if [[ "${STRUCTURED_OUT}" == *"level="* ]]; then
+  _t_ok "structured: stdout has level="
+else
+  _t_fail "structured: stdout has level=" "contains 'level='" "not found in: ${STRUCTURED_OUT:0:60}"
+fi
 
 ab::log::set_format "text"
 

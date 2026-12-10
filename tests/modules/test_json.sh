@@ -84,7 +84,7 @@ _t_eq "length: array of 3" "3" "${ARR_LEN}"
 
 KEYS="$(ab::json::keys "${_JSON_OBJ}" 2>/dev/null)"
 _t_true "keys: returns results" test -n "${KEYS}"
-_t_true "keys: contains 'name'" printf '%s\n' "${KEYS}" | grep -q "name"
+[[ "${KEYS}" == *"name"* ]] && _t_ok "keys: contains 'name'" || _t_fail "keys: contains 'name'" "contains 'name'" "not found in: ${KEYS:0:60}"
 
 # ---------------------------------------------------------------------------
 _t_hdr "pretty / compact"

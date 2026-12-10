@@ -130,7 +130,15 @@ if command -v curl &>/dev/null; then
   POST_RESP="$(ab::http::post "https://httpbin.org/post" '{"test":1}' 2>/dev/null)" || POST_RESP=""
   if [[ -n "${POST_RESP}" ]]; then
     _t_true "POST: returns non-empty body" test -n "${POST_RESP}"
-    _t_true "POST: body contains data key" printf '%s' "${POST_RESP}" | grep -q '"data"'
+    # Bash-native substring check (no pipeline): the old `printf | grep -q`
+    # form was doubly broken — the pipe split _t_true's arguments (grep saw
+    # the PASS banner, not the response) and could SIGPIPE/die under
+    # set -e -o pipefail.
+    if [[ "${POST_RESP}" == *'"data"'* ]]; then
+      _t_ok "POST: body contains data key"
+    else
+      _t_fail "POST: body contains data key" "contains '\"data\"'" "not found in: ${POST_RESP:0:60}"
+    fi
   else
     _t_skip "POST: network unavailable or httpbin unreachable"
   fi
