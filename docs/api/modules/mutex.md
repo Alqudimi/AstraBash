@@ -24,6 +24,23 @@ ab::mutex::release "database"
 
 Release a named mutex.
 
+**Ownership rules (important):** ownership is recorded with the *real* process id (`${BASHPID:-${$}}`) at acquire time, and `release` verifies it:
+
+- **Same process** (including the same subshell/command substitution that acquired the lock) → release succeeds.
+- **Different process** (a background job, another subshell, another script) → release is refused with a `[mutex] WARN` and returns 1. Nobody can delete someone else's lock.
+
+This means `ab::mutex::acquire` + `ab::mutex::release` work correctly *inside* `$( … )` — a subshell where `$$` would point at the parent shell, but `BASHPID` identifies the actual process:
+
+```bash
+# Works: acquire + release in the SAME subshell
+result="$(ab::mutex::with "shared" 5 do_work)" || ab::log::error "with failed"
+
+# Rejected: a subshell trying to release the PARENT's lock
+ab::mutex::acquire "parent-lock" 5
+( ab::mutex::release "parent-lock" ) || echo "refused — not the owner"  # rc=1
+ab::mutex::release "parent-lock"  # the real owner releases
+```
+
 ### `ab::mutex::with NAME FUNCTION [ARGS...]`
 
 Acquire mutex, execute FUNCTION, release automatically (even on error).

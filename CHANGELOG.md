@@ -6,6 +6,35 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.2] — 2026-12-11
+
+### Fixed
+- **`modules/mutex` — `release` rejected the rightful owner inside subshells.** Ownership is recorded with `${BASHPID:-${$}}` at acquire time, but `release` still compared against `$$` — inside command substitutions/subshells `$$` is the *parent* shell's pid, so `ab::mutex::with` (and any acquire+release pair) failed with `[mutex] WARN: owned by PID …, not us` when used inside `$( … )`, leaving the lock directory behind. `release` now compares against the same `BASHPID` value acquire writes; cross-process releases are still refused (regression-tested).
+- **`tests/modules/test_mutex.sh` — the Wait scenario depended on the very defect above**: a background subshell released a lock owned by the parent shell, which correct per-process ownership refuses. The scenario now exercises the rightful pattern (the background subshell acquires its own lock, then releases it) and still verifies that `ab::mutex::wait` returns once the lock is freed.
+- **`modules/file` — `ab::file::lock` recorded `$$` instead of the real process id** in the `.lock` file (misleading ownership record when called from a subshell); now `${BASHPID:-${$}}`.
+- **`modules/proc` — `ab::proc::lock_pid` wrote `$$` to the singleton pidfile** — inside subshells/command substitutions the pidfile pointed at the parent shell, breaking the single-instance guard for the actual process; now `${BASHPID:-${$}}`. The no-argument defaults of `ab::proc::parent`, `ab::proc::cpu_pct` and `ab::proc::mem_pct` also now refer to the real current process.
+- **Atomic-write temp files could collide**: `modules/dotenv` (`set`/`unset`), `modules/store` (`set`) and `modules/spinner` (`run_with` id) named temp files/id with `$$` — two concurrent subshells of the same shell writing the same file targeted the same temp path and clobbered each other. Names now use `${BASHPID:-${$}}` (unique per process).
+- **`tests/runner.sh` — duration timer inflated ×1000** (reported `Total: 65 in 41614000ms` for a ~42 s run): a literal `000` was appended to the already-millisecond `date +%s%3N` output. A new `_runner_now_ms` helper validates the clock output (13+ numeric digits) and falls back to seconds padded to milliseconds on `date` implementations without `%3N` (BSD/busybox). Duration now reports accurately (e.g. `42946ms`).
+
+### Changed
+- **Tests — 12 fragile `printf '%s' "$X" | grep -q` assertion sites replaced with bash-native matches** (`[[ == ]]` / `=~`) in `tests/modules/{http,log,crypto,ui,time,file,json,cli}.sh` and `tests/runtime/test_kernel.sh`:
+  - removes the SIGPIPE race (exit 141 under `set -e -o pipefail`) where `grep -q` exited early while the writer was still producing output
+  - fixes vacuously-true assertions where the pipe fed grep the *PASS banner* instead of the variable (`log` structured output, `file` find — the banner text itself contained the pattern)
+  - fixes broken assertions where the pipe split `_t_true`'s argument list (`http` POST body, `cli` help/version/error, `json` keys, `kernel` event handlers)
+  - `test_ui.sh` gains a `_t_regex` helper for the two regex assertions (numbered-list digits, dash-list line-start marker); `_t_contains` is now strictly literal
+
+### Added
+- **Regression tests** — `tests/modules/test_mutex.sh` "Subshell Ownership (BASHPID)" section (6 assertions: acquire+release inside `$(…)`, `with` inside `$(…)`, lock freed for the parent, foreign release refused, lock stays with the owner); `tests/modules/test_proc.sh` "PID files (BASHPID)" section (numeric pid recorded, subshell BASHPID ≠ `$$`, `release_pid` removes the file); `tests/modules/test_file.sh` "Lock ownership (BASHPID)" section (numeric owner pid, subshell BASHPID ≠ `$$`).
+
+### Docs
+- `docs/api/modules/mutex.md` — new "Ownership rules" section under `ab::mutex::release`: BASHPID semantics, what succeeds/refuses, copy-paste examples for subshell use.
+- `docs/api/modules/proc.md` — documented the previously missing singleton guard API (`ab::proc::lock_pid`, `ab::proc::release_pid`) with a complete runnable example.
+
+### Verified
+- Full test suite: **65/65 test files green** (`Total: 65 in 42946ms` — timer now accurate), repeated runs stable.
+
+---
+
 ## [2.3.1] — 2026-12-11
 
 ### Fixed

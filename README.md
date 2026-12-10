@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://img.shields.io/badge/AstraBash-v2.3.1-6366f1?style=for-the-badge&logo=gnu-bash&logoColor=white" alt="AstraBash v2.3.1"/>
+<img src="https://img.shields.io/badge/AstraBash-v2.3.2-6366f1?style=for-the-badge&logo=gnu-bash&logoColor=white" alt="AstraBash v2.3.2"/>
 <img src="https://img.shields.io/badge/Bash-4.4%2B-4EAA25?style=for-the-badge&logo=gnu-bash&logoColor=white" alt="Bash 4.4+"/>
 <img src="https://img.shields.io/badge/Zsh-5.0%2B-F15A24?style=for-the-badge" alt="Zsh 5.0+"/>
 <img src="https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge" alt="MIT License"/>

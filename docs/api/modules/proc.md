@@ -266,6 +266,31 @@ Remove PID file if the process is no longer running.
 ab::proc::pidfile_cleanup /var/run/myapp.pid
 ```
 
+### `ab::proc::lock_pid PATH`
+
+Singleton process guard: atomically claim `PATH` as this process's pid file. Records the *real* current process id (`${BASHPID:-${$}}` — inside subshells and command substitutions this is the actual running process, not the parent shell). Exit behaviour:
+
+- File absent, or present but stale (process dead) → claim it, exit 0.
+- File present and its process is alive → throw `GENERIC` ("Process already running") and exit 1.
+
+```bash
+#!/usr/bin/env bash
+source astrabash.sh
+ab::import proc
+
+ab::proc::lock_pid /var/run/myjob.pid || { echo "another instance is running"; exit 1; }
+trap 'ab::proc::release_pid /var/run/myjob.pid' EXIT
+# … only one instance ever reaches this point …
+```
+
+### `ab::proc::release_pid PATH`
+
+Remove the pid file claimed by `ab::proc::lock_pid`.
+
+```bash
+ab::proc::release_pid /var/run/myjob.pid
+```
+
 ---
 
 ## Limits & Priority
