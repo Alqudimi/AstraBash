@@ -119,9 +119,13 @@ ab::mutex::release() {
   if [[ -f "${pid_file}" ]]; then
     local owner_pid
     owner_pid="$(cat "${pid_file}" 2>/dev/null || printf '0')"
-    if [[ "${owner_pid}" != "$$" ]]; then
+    # Ownership is recorded with BASHPID at acquire time (see acquire/try_acquire),
+    # so the release check MUST use the same value. '$$' stays the parent shell's
+    # PID inside subshells/command substitutions, which would wrongly reject a
+    # legitimate release from the very subshell that acquired the lock.
+    if [[ "${owner_pid}" != "${BASHPID:-${$}}" ]]; then
       printf '[mutex] WARN: "%s" owned by PID %s, not us (%s)\n' \
-        "${name}" "${owner_pid}" "$$" >&2
+        "${name}" "${owner_pid}" "${BASHPID:-${$}}" >&2
       return 1
     fi
   fi

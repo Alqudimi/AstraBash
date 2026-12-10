@@ -122,16 +122,54 @@ _t_hdr "Wait"
 ab::mutex::wait "nowait1" 3
 _t_ok "wait: immediate return on free lock"
 
-# Wait with a lock that gets released
-ab::mutex::acquire "wt1" 5
-{
+# Wait with a lock that gets released by its rightful owner: a background
+# subshell ACQUIRES the lock itself (so its BASHPID matches the ownership
+# record) and releases it. A foreign process must not be able to release
+# someone else's lock — that is exactly what the BASHPID ownership check
+# enforces.
+(
+  ab::mutex::acquire "wt2" 5
   sleep 0.2
-  ab::mutex::release "wt1"
-} &
+  ab::mutex::release "wt2"
+) &
 _bg=$!
-ab::mutex::wait "wt1" 5
+sleep 0.1 2>/dev/null || true
+ab::mutex::wait "wt2" 5
 _t_ok "wait: returns after lock released"
 wait "${_bg}" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+_t_hdr "Subshell Ownership (BASHPID)"
+
+# A command substitution runs in a subshell where BASHPID != $$. acquire
+# records BASHPID, so acquire+release within the SAME subshell must succeed.
+# Regression: release used to compare '$$', wrongly rejecting the very
+# subshell that acquired the lock.
+
+_sub_cycle_out="$(
+  _ab_sub_acq=0
+  ab::mutex::acquire "sub1" 5 2>/dev/null || _ab_sub_acq=$?
+  _ab_sub_rel=0
+  ab::mutex::release "sub1" 2>/dev/null || _ab_sub_rel=$?
+  printf '%d|%d' "${_ab_sub_acq}" "${_ab_sub_rel}"
+)"
+_t_eq "subshell: acquire|release both succeed" "0|0" "${_sub_cycle_out}"
+_t_false "subshell: lock freed for parent" ab::mutex::is_held "sub1"
+
+# with() inside a command substitution must free the lock for the parent.
+_with_sub_rc=0
+_with_sub_out="$(ab::mutex::with "sub2" 5 printf 'ran' 2>/dev/null)" || _with_sub_rc=$?
+_t_eq "subshell: with() exit code" "0" "${_with_sub_rc}"
+_t_false "subshell: with() freed lock for parent" ab::mutex::is_held "sub2"
+
+# Ownership is still enforced across processes: a subshell must NOT be able
+# to release a lock owned by the parent.
+ab::mutex::acquire "guard1" 5
+_sub_steal_rc=0
+( ab::mutex::release "guard1" 2>/dev/null ) || _sub_steal_rc=$?
+_t_eq "subshell: foreign release rejected" "1" "${_sub_steal_rc}"
+_t_true "subshell: lock still held by owner" ab::mutex::is_held "guard1"
+ab::mutex::release "guard1"
 
 # ---------------------------------------------------------------------------
 # Cleanup
