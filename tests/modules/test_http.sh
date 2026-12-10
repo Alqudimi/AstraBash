@@ -104,7 +104,7 @@ if command -v curl &>/dev/null || command -v wget &>/dev/null; then
   RESPONSE="$(ab::http::get "https://httpbin.org/get" 2>/dev/null)" || RESPONSE=""
   if [[ -n "${RESPONSE}" ]]; then
     _t_true "GET: httpbin returns non-empty body" test -n "${RESPONSE}"
-    _t_true "GET: response contains url field" printf '%s' "${RESPONSE}" | grep -q '"url"'
+    _t_true "GET: response contains url field" bash -c "[[ '${RESPONSE}' == *'\"url\"'* ]]"
   else
     _t_skip "GET: network unavailable or httpbin unreachable"
   fi

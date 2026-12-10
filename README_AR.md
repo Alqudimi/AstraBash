@@ -33,7 +33,7 @@ Bash framework: 92 modules, 68 tests, man pages, docs, and wiki
 
 ## نظرة عامة
 
-AstraBash v2.3.0: a large Bash framework — 178 shell scripts across 92 modules, 68 tests, man pages, runtime library, dist packaging, and a 106-page docs + 40-page wiki.
+AstraBash v2.3.1: a large Bash framework — 178 shell scripts across 92 modules, 68 tests, man pages, runtime library, dist packaging, and a 106-page docs + 40-page wiki.
 
 **AstraBash** أحد مشاريع مجموعة [Alqudimi](https://github.com/Alqudimi?tab=repositories) — ذكاء اصطناعي، معالجة لغة عربية، أدوات مطورين، وهندسة قائمة على الأدلة. هذا المستودع يخدم مجال **devtools** وهو من نوع **cli**.
 

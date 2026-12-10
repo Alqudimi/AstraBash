@@ -11,3 +11,7 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Runtime cache (test artifacts / memoization) — never commit contents
+cache/*
+!cache/.gitkeep

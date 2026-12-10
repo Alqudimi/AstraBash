@@ -65,8 +65,8 @@ ab::mutex::acquire() {
   done
 
   # Record ownership
-  printf '%d' "$$" >"${pid_file}" 2>/dev/null || true
-  ab::compat::assoc_set _AB_MUTEX_REGISTRY "${name}" "$$:$(_ab_mutex_now)"
+  printf '%s' "${BASHPID:-${$}}" >"${pid_file}" 2>/dev/null || true
+  ab::compat::assoc_set _AB_MUTEX_REGISTRY "${name}" "${BASHPID:-${$}}:$(_ab_mutex_now)"
   return 0
 }
 
@@ -97,8 +97,8 @@ ab::mutex::try_acquire() {
     fi
   fi
 
-  printf '%d' "$$" >"${pid_file}" 2>/dev/null || true
-  ab::compat::assoc_set _AB_MUTEX_REGISTRY "${name}" "$$:$(_ab_mutex_now)"
+  printf '%s' "${BASHPID:-${$}}" >"${pid_file}" 2>/dev/null || true
+  ab::compat::assoc_set _AB_MUTEX_REGISTRY "${name}" "${BASHPID:-${$}}:$(_ab_mutex_now)"
   return 0
 }
 

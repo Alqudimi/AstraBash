@@ -55,6 +55,15 @@ _ab_lock_dir() {
 }
 
 # ---------------------------------------------------------------------------
+# Ownership identity note: the REAL process id is `BASHPID` — it equals $$
+# in the main shell but, unlike $$, it is the subshell's OWN pid inside
+# bash subshells (and command substitutions). It must ALWAYS be read as a
+# direct variable expansion (`${BASHPID:-${$}}`), never through
+# `$( … )` — a command substitution would return the transient pid of
+# the substitution process instead of the caller's pid.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
 # ab::lock::acquire LOCK_NAME [TIMEOUT_S]
 # Blocks until lock is acquired or timeout expires.
 # Returns 0 on success, 1 on timeout.
@@ -75,7 +84,7 @@ ab::lock::acquire() {
     # Atomic mkdir — succeeds only if directory doesn't exist
     if mkdir "${lock_dir}" 2>/dev/null; then
       # Write lock metadata
-      printf '%d' "${$}" >"${lock_dir}/pid" 2>/dev/null
+      printf '%s' "${BASHPID:-${$}}" >"${lock_dir}/pid" 2>/dev/null
       printf '%s' "${HOSTNAME:-$(hostname 2>/dev/null)}" >"${lock_dir}/host" 2>/dev/null
       printf '%d' "$(ab::compat::hrtime_ms 2>/dev/null || date +%s%3N)" \
         >"${lock_dir}/ts" 2>/dev/null
@@ -84,15 +93,20 @@ ab::lock::acquire() {
       _AB_LOCK_OWNED+=("${name}")
 
       if [[ "${AB_RUNTIME_DEBUG:-0}" == "1" ]]; then
-        printf '[lock] acquired: %s (pid=%d)\n' "${name}" "${$}" >&2
+        printf '[lock] acquired: %s (pid=%s)\n' "${name}" "${BASHPID:-${$}}" >&2
       fi
       return 0
     fi
 
-    # Check if owner is still alive (stale lock recovery)
+    # Check if owner is still alive (stale lock recovery).
+    # The pid must be a valid number: a partial/garbage read must never be
+    # mistaken for a dead owner, otherwise we could delete a live lock.
+    # `cat || printf ''` keeps the assignment's exit status 0 even when the
+    # pid file does not exist yet (transient window right after mkdir) —
+    # otherwise `set -e` callers would abort inside acquire.
     local owner_pid
-    owner_pid="$(cat "${lock_dir}/pid" 2>/dev/null)"
-    if [[ -n "${owner_pid}" ]] && ! kill -0 "${owner_pid}" 2>/dev/null; then
+    owner_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
+    if [[ "${owner_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${owner_pid}" 2>/dev/null; then
       # Stale lock — owner process is dead, remove it
       rm -rf "${lock_dir}" 2>/dev/null
       continue
@@ -121,12 +135,16 @@ ab::lock::release() {
   local lock_dir
   lock_dir="$(_ab_lock_dir "${name}")"
 
-  # Verify we own it before releasing
+  # Verify we own it before releasing: the pid file must exist AND match this
+  # process. An empty/missing pid file means either (a) another process just
+  # created the lock dir and is about to write its pid (transient window), or
+  # (b) a corrupted lock — in both cases removing the directory would break
+  # mutual exclusion, so we refuse to release what we cannot prove we own.
   local owner_pid
-  owner_pid="$(cat "${lock_dir}/pid" 2>/dev/null)"
-  if [[ -n "${owner_pid}" && "${owner_pid}" != "${$}" ]]; then
-    printf '[lock] WARN: attempt to release lock not owned by this process: %s (owner=%s, us=%d)\n' \
-      "${name}" "${owner_pid}" "${$}" >&2
+  owner_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
+  if [[ -z "${owner_pid}" || "${owner_pid}" != "${BASHPID:-${$}}" ]]; then
+    printf '[lock] WARN: release refused, lock not owned by this process: %s (owner=%s, us=%s)\n' \
+      "${name}" "${owner_pid:-<none>}" "${BASHPID:-${$}}" >&2
     return 1
   fi
 
@@ -243,7 +261,7 @@ ab::lock::list() {
     pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '?')"
     host="$(cat "${lock_dir}/host" 2>/dev/null || printf '?')"
     ts="$(cat "${lock_dir}/ts" 2>/dev/null || printf '?')"
-    [[ "${pid}" == "${$}" ]] && owned_flag=" \033[0;32m[ours]\033[0m"
+    [[ "${pid}" == "${BASHPID:-${$}}" ]] && owned_flag=" \033[0;32m[ours]\033[0m"
 
     # Check for stale locks
     local stale_flag=""

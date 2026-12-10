@@ -78,20 +78,17 @@ _t_hdr "graceful degradation (no runtime)"
 
 if [[ "${DOCKER_AVAILABLE}" == "0" ]]; then
   # All operations should fail gracefully (return non-zero, print error to stderr)
-  ab::docker::ps 2>/dev/null
-  RC=$?
+  # NOTE: capture rc with `|| RC=$?` — a bare call returning non-zero would
+  # abort the whole script under `set -e`.
+  RC=0; ab::docker::ps 2>/dev/null || RC=$?
   [[ "${RC}" -ne 0 ]] && _t_ok "ps: fails gracefully (rc=${RC})" || _t_fail "ps: should fail without runtime"
-  ab::docker::images 2>/dev/null
-  RC=$?
+  RC=0; ab::docker::images 2>/dev/null || RC=$?
   [[ "${RC}" -ne 0 ]] && _t_ok "images: fails gracefully (rc=${RC})" || _t_fail "images: should fail without runtime"
-  ab::docker::volume_list 2>/dev/null
-  RC=$?
+  RC=0; ab::docker::volume_list 2>/dev/null || RC=$?
   [[ "${RC}" -ne 0 ]] && _t_ok "volume_list: fails gracefully" || _t_fail "volume_list: should fail"
-  ab::docker::network_list 2>/dev/null
-  RC=$?
+  RC=0; ab::docker::network_list 2>/dev/null || RC=$?
   [[ "${RC}" -ne 0 ]] && _t_ok "network_list: fails gracefully" || _t_fail "network_list: should fail"
-  ab::docker::prune system 2>/dev/null
-  RC=$?
+  RC=0; ab::docker::prune system 2>/dev/null || RC=$?
   [[ "${RC}" -ne 0 ]] && _t_ok "prune: fails gracefully" || _t_fail "prune: should fail"
 else
   _t_skip "graceful-degradation tests skipped (runtime is available)"

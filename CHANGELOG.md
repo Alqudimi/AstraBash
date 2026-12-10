@@ -6,6 +6,37 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.1] — 2026-12-11
+
+### Fixed
+- **`runtime/resolver.sh` — CRITICAL: the dependency resolver was an empty (0-byte) file.** The entire autoload/import subsystem was broken (`ab::resolver::resolve` and `ab::resolver::resolve_list` did not exist), which made `ab::import` fail with exit 127 for every module and caused 46 of 65 test files to fail. Implemented the full resolver:
+  - `ab::resolver::resolve MODULE_ID` — deterministic topological load order (dependencies first, one per line), memoized
+  - `ab::resolver::resolve_list "ID ..."` — combined resolution for multiple roots
+  - `ab::resolver::check_cycles` — circular-dependency detection across the whole registry (used by `ab doctor`)
+  - `ab::resolver::reverse_deps MODULE_ID` — reverse dependency lookup
+  - `ab::resolver::print_tree MODULE_ID` — indented dependency tree (cycle-proof depth guard)
+  - `ab::resolver::invalidate_cache` — memo reset
+  - Optional dependencies (registry meta `optional_deps`) resolve only when registered; unregistered required deps surface the proper `MODULE_NOT_FOUND` error at load time
+- **`bin/ab` lost its executable bit in git** — `git update-index --chmod=+x` applied; `ab …` now runs directly from a fresh clone
+- **`tests/modules/test_docker.sh` aborted under `set -e`** — the graceful-degradation checks called `ab::docker::ps` etc. without guarding the non-zero exit, killing the whole script before the Results section; now captured with `RC=0; cmd || RC=$?`
+- **`tests/modules/test_http.sh` died with SIGPIPE (exit 141)** — `printf '%s' "$RESPONSE" | grep -q '"url"'` raced grep's early exit on large responses; replaced with a pure-bash `[[ … == *…* ]]` pattern match
+- **`generated/` assets were never committed** — fresh clones failed `tests/integration/test_health_check.sh` (`index.sh` missing). `ab build` output (`autoload.map`, `manifests.cache`, `index.sh`) is now tracked in git
+- **`runtime/lock.sh` — race condition in the file-lock subsystem** (flaky `tests/runtime/test_lock.sh`: `expected=5 got=4`). Two root causes:
+  1. `owner_pid="$(cat lock_dir/pid)"` aborted callers running under `set -e` whenever the pid file was missing (the transient window between a process's atomic `mkdir` and its pid write) — the victim subshell died inside `ab::lock::acquire` and its critical-section update was lost. Reads are now failure-proof (`cat … || printf ''`)
+  2. Lock ownership used `$$`, which in bash subshells is the *parent* shell's pid — every sibling subshell therefore "owned" every sibling's lock. Ownership now uses the real process id (`${BASHPID:-${$}}`, read as a direct expansion, never via command substitution)
+  - Additionally `release` refuses to remove a lock whose pid file is empty or doesn't match the caller (previously an empty pid file let any process delete a live lock), and stale-lock detection validates the pid is numeric before `kill -0`
+- **`modules/mutex` — same pid-identity defect** (`$$` → `${BASHPID:-${$}}` in acquire/try_acquire/release ownership checks) plus two broken stderr prefixes (`utex]` → `[mutex]`)
+
+### Changed
+- **Version**: 2.3.0 → 2.3.1 (`runtime/kernel.sh`, `bin/ab`, `astrabash.sh`, README badges, `docs/index.md`)
+- **`.gitignore`**: runtime `cache/*` contents ignored (`.gitkeep` preserved); stray test artifacts `cache/memo_test*` removed from tracking
+
+### Verified
+- Full test suite: **65/65 test files green** (runtime, integration, modules — thousands of assertions) across repeated runs
+- Smoke checks: `ab::import str/math/log`, `ab doctor`, `ab health`, `ab build`, `ab version` all pass
+
+---
+
 ## [2.3.0] — 2026-05-28
 
 ### Added

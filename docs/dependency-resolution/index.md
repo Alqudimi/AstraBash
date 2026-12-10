@@ -72,18 +72,42 @@ If two modules seem to need each other:
 ## API
 
 ```bash
-# Resolve load order for a list of modules
-ab::resolver::resolve_dep_order "task log str"
-# → log str task   (print dependencies first)
+# Resolve load order for one module (one id per line, dependencies first)
+ab::resolver::resolve "http"
+# → json
+#   http
 
-# Check for circular dependencies
+# Resolve load order for a list of modules (alias: resolve_dep_order)
+ab::resolver::resolve_list "task log str"
+ab::resolver::resolve_dep_order "task log str"   # same result
+
+# Check the whole registry for circular dependencies (exit 0 = clean)
+ab::resolver::check_cycles
+
+# Exit 0 if a cycle EXISTS (inverse of check_cycles;
+# accepts optional module list to limit the check)
 ab::resolver::has_cycle "moduleA moduleB"
-# → exit 0 if cycle exists
 
-# Get direct dependencies of a module
+# Get direct dependencies (required + optional) of a module
 ab::resolver::get_deps "task"
-# → log str
+
+# Show every module that depends on MODULE_ID
+ab::resolver::reverse_deps "str"
+
+# Print an indented dependency tree
+ab::resolver::print_tree "http"
+# → http
+#     ├─ json
+#         └─ (no dependencies)
+
+# Drop memoized resolution results
+ab::resolver::invalidate_cache
 ```
+
+Resolution is deterministic (dependencies are visited in manifest declaration
+order) and memoized per root, so repeated `resolve` calls return identical
+output. Optional dependencies resolve only when they are registered — a
+missing optional dependency is skipped instead of failing the import.
 
 ---
 
