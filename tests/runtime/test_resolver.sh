@@ -101,6 +101,56 @@ else
   _t_ok "http has no declared deps (no ordering assertion needed)"
 fi
 
+# ---------------------------------------------------------------------------
+_t_hdr "Alias API: resolve_dep_order / has_cycle / get_deps"
+
+# Register a synthetic dependency chain so the assertions are meaningful —
+# no shipped module declares deps today (all manifests use AB_MODULE_DEPS=()).
+ab::registry::register_module "qa_dep_base" "/tmp/qa"
+ab::registry::register_module "qa_dep_mid" "/tmp/qa"
+ab::registry::register_module "qa_dep_top" "/tmp/qa"
+ab::registry::set_deps "qa_dep_mid" "qa_dep_base"
+ab::registry::set_deps "qa_dep_top" "qa_dep_mid"
+ab::registry::set_meta "qa_dep_top" "optional_deps" "qa_opt"
+
+# get_deps: required deps + optional deps, one per line
+get_deps_out="$(ab::resolver::get_deps "qa_dep_top")"
+[[ "${get_deps_out}" == *"qa_dep_mid"* ]] && _t_ok "get_deps: lists required dep" || _t_fail "get_deps: lists required dep" "contains qa_dep_mid" "${get_deps_out}"
+[[ "${get_deps_out}" == *"qa_opt"* ]] && _t_ok "get_deps: lists optional dep" || _t_fail "get_deps: lists optional dep" "contains qa_opt" "${get_deps_out}"
+
+# get_deps: unknown module → rc 1, missing id → rc 2
+_unknown_rc=0; ab::resolver::get_deps "__no_such_qa_module__" >/dev/null 2>&1 || _unknown_rc=$?
+_t_eq "get_deps: unknown module rc=1" "1" "${_unknown_rc}"
+_missing_rc=0; ab::resolver::get_deps >/dev/null 2>&1 || _missing_rc=$?
+_t_eq "get_deps: missing id rc=2" "2" "${_missing_rc}"
+
+# resolve_dep_order: alias of resolve_list — deps first, then dependant
+alias_order="$(ab::resolver::resolve_dep_order "qa_dep_top")"
+[[ "${alias_order}" == *"qa_dep_base"* ]] && _t_ok "resolve_dep_order: includes base" || _t_fail "resolve_dep_order: includes base" "contains qa_dep_base" "${alias_order}"
+alias_lines=()
+while IFS= read -r line; do alias_lines+=("${line}"); done <<<"${alias_order}"
+base_pos=-1; top_pos=-1
+for idx in "${!alias_lines[@]}"; do
+  [[ "${alias_lines[$idx]}" == "qa_dep_base" ]] && base_pos="${idx}"
+  [[ "${alias_lines[$idx]}" == "qa_dep_top" ]] && top_pos="${idx}"
+done
+[[ "${base_pos}" -ge 0 && "${top_pos}" -ge 0 && "${base_pos}" -lt "${top_pos}" ]] &&
+  _t_ok "resolve_dep_order: dep precedes dependant" ||
+  _t_fail "resolve_dep_order: dep precedes dependant" "base<top" "base=${base_pos} top=${top_pos}"
+_alias_eq_list="$(ab::resolver::resolve_list "qa_dep_top")"
+_t_eq "resolve_dep_order matches resolve_list output" "${_alias_eq_list}" "${alias_order}"
+
+# has_cycle: exit 1 when clean, exit 0 when a cycle exists (roots-scoped)
+_t_false "has_cycle: clean chain → rc 1" ab::resolver::has_cycle "qa_dep_top" "qa_dep_mid" "qa_dep_base"
+_cycle_rc=0
+ab::registry::set_deps "qa_dep_base" "qa_dep_mid"   # create base→mid→…→base cycle
+ab::resolver::has_cycle "qa_dep_top" >/dev/null 2>&1 || _cycle_rc=$?
+_t_eq "has_cycle: cycle created → rc 0" "0" "${_cycle_rc}"
+ab::registry::set_deps "qa_dep_base"                # break the cycle again
+_t_false "has_cycle: after breaking cycle → rc 1" ab::resolver::has_cycle "qa_dep_top"
+# registry-level complement: check_cycles exits 0 when clean
+_t_true "check_cycles: clean after cleanup" ab::resolver::check_cycles
+
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"
