@@ -25,6 +25,29 @@
 [[ -n "${_AB_COMPAT_LOADED:-}" ]] && return 0
 readonly _AB_COMPAT_LOADED=1
 
+# Memoized "is this name a declared associative array?" cache.
+# Avoids a `declare -p` subshell fork on every hot-path assoc_* call:
+# one fork per distinct array NAME per process, zero afterwards.
+declare -gA _AB_COMPAT_IS_ASSOC=()
+
+# ab::compat::_is_assoc NAME — exit 0 if NAME is a declared associative array.
+ab::compat::_is_assoc() {
+  local _arr="$1"
+  local -n _ab_memo_ref="_AB_COMPAT_IS_ASSOC"
+  local _cached="${_ab_memo_ref["${_arr}"]:-}"
+  if [[ -z "${_cached}" ]]; then
+    local _decl
+    _decl="$(declare -p -- "${_arr}" 2>/dev/null)" || _decl=""
+    if [[ "${_decl}" == declare\ -A\ * ]]; then
+      _cached=1
+    else
+      _cached=0
+    fi
+    _ab_memo_ref["${_arr}"]="${_cached}"
+  fi
+  [[ "${_cached}" == "1" ]]
+}
+
 # ---------------------------------------------------------------------------
 # Shell detection — sets AB_SHELL and AB_SHELL_VERSION (exported)
 # ---------------------------------------------------------------------------
@@ -76,10 +99,20 @@ ab::compat::declare_array() {
 # ---------------------------------------------------------------------------
 # ab::compat::assoc_get NAME KEY
 #   Print the value for KEY in associative array NAME, or empty string.
+#
+#   SAFETY (bash): resolved via a nameref — NO eval. Keys are arbitrary data
+#   (store keys, mutex names come from user scripts/files) and must never be
+#   re-parsed as shell syntax. The eval fallback only runs for arrays that
+#   are NOT declared as associative (historical edge) or shells < 4.3.
 # ---------------------------------------------------------------------------
 ab::compat::assoc_get() {
   local _arr="$1"
   local _key="$2"
+  if [[ "${AB_SHELL}" != "zsh" ]] && ab::compat::_is_assoc "${_arr}" &&
+    local -n _ab_ref_get="${_arr}" 2>/dev/null; then
+    printf '%s' "${_ab_ref_get["${_key}"]:-}"
+    return 0
+  fi
   if [[ "${AB_SHELL}" == "zsh" ]]; then
     # zsh: ${map[$key]}
     # shellcheck disable=SC2154
@@ -92,11 +125,18 @@ ab::compat::assoc_get() {
 # ---------------------------------------------------------------------------
 # ab::compat::assoc_set NAME KEY VALUE
 #   Set KEY to VALUE in associative array NAME.
+#   SAFETY (bash): nameref assignment — arbitrary keys/values are stored
+#   literally, never re-parsed as shell syntax (no eval).
 # ---------------------------------------------------------------------------
 ab::compat::assoc_set() {
   local _arr="$1"
   local _key="$2"
   local _val="$3"
+  if [[ "${AB_SHELL}" != "zsh" ]] && ab::compat::_is_assoc "${_arr}" &&
+    local -n _ab_ref_set="${_arr}" 2>/dev/null; then
+    _ab_ref_set["${_key}"]="${_val}"
+    return 0
+  fi
   if [[ "${AB_SHELL}" == "zsh" ]]; then
     eval "${_arr}[${_key}]=\"\${_val}\""
   else
@@ -111,6 +151,11 @@ ab::compat::assoc_set() {
 ab::compat::assoc_has() {
   local _arr="$1"
   local _key="$2"
+  if [[ "${AB_SHELL}" != "zsh" ]] && ab::compat::_is_assoc "${_arr}" &&
+    local -n _ab_ref_has="${_arr}" 2>/dev/null; then
+    [[ -n "${_ab_ref_has["${_key}"]+x}" ]]
+    return
+  fi
   if [[ "${AB_SHELL}" == "zsh" ]]; then
     eval "(( \${+${_arr}[${_key}]} ))"
   else
@@ -126,6 +171,11 @@ ab::compat::assoc_has() {
 ab::compat::assoc_unset() {
   local _arr="$1"
   local _key="$2"
+  if [[ "${AB_SHELL}" != "zsh" ]] && ab::compat::_is_assoc "${_arr}" &&
+    local -n _ab_ref_unset="${_arr}" 2>/dev/null; then
+    unset "_ab_ref_unset[${_key}]"
+    return 0
+  fi
   if [[ "${AB_SHELL}" == "zsh" ]]; then
     eval "unset \"${_arr}[${_key}]\""
   else
@@ -139,6 +189,11 @@ ab::compat::assoc_unset() {
 # ---------------------------------------------------------------------------
 ab::compat::assoc_keys() {
   local _arr="$1"
+  if [[ "${AB_SHELL}" != "zsh" ]] && ab::compat::_is_assoc "${_arr}" &&
+    local -n _ab_ref_keys="${_arr}" 2>/dev/null; then
+    printf '%s ' "${!_ab_ref_keys[@]}"
+    return 0
+  fi
   if [[ "${AB_SHELL}" == "zsh" ]]; then
     eval "printf '%s ' \"\${(k)${_arr}[@]}\""
   else
@@ -163,7 +218,10 @@ ab::compat::assoc_count() {
   local _nu=0
   [[ "${-}" == *u* ]] && _nu=1
   set +u
-  if [[ "${AB_SHELL}" == "zsh" ]]; then
+  if [[ "${AB_SHELL}" != "zsh" ]] && ab::compat::_is_assoc "${_arr_name}" &&
+    local -n _ab_ref_count="${_arr_name}" 2>/dev/null; then
+    _count="${#_ab_ref_count[@]}" 2>/dev/null || _count=0
+  elif [[ "${AB_SHELL}" == "zsh" ]]; then
     eval "_count=\${#${_arr_name}[@]}" 2>/dev/null || _count=0
   else
     eval "_count=\${#${_arr_name}[@]}" 2>/dev/null || _count=0
