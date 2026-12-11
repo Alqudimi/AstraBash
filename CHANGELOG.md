@@ -6,6 +6,31 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.4] — 2026-12-11
+
+### Fixed
+- **`ab::task::run_async` minted colliding task ids for every task in a shell.** The id counter lived in an in-memory global, but the documented usage `TID="$(ab::task::run_async …)"` executes inside a command-substitution subshell — the increment died with the subshell, so **every** task got the same id `task_1` and their `.status`/`.rc`/`.out` files in the per-shell tmpdir overwrote each other (concurrent tasks clobbered each other's state; `wait_all` raced; a teardown error `task_1.rc: No such file or directory` appeared when several workers wrote the same path). The counter is now **file-backed** inside `_AB_TASK_TMPDIR` (private per shell, sequential minting by design — background workers never mint ids — so no locking is needed). Regression section added to `tests/modules/test_task.sh` ("Unique task IDs"): three `$()`-captured ids must be pairwise distinct and each task must reach `done` independently.
+- **`ab::task::run_parallel` / `ab::task::run_pool` leaked minted task ids into the caller's stdout** (each internal `run_async` prints its id); output is now redirected, so pool/parallel stdout contains only the caller's own data.
+
+### Docs
+- **New: `docs/for-ai-models.md`** — the complete guide for AI models (ChatGPT, Claude, DeepSeek, Gemini, Copilot…): what AstraBash is with verified facts (46 modules / 995 functions / 15 runtime files / 66 green suites / 5 boot modes / MIT), the exact 3-step usage model, the verified core runtime API (including the predicate semantics of `ab::loaded` / `ab::available` — *not* listers), a complete table of **all 46 modules** grouped in 8 categories with per-module version and exported-function count (generated programmatically from the manifests, total 995), three complete copy-paste-run scripts (each executed before publication), the 8 golden rules that keep generated scripts alive (quoting, subshell mutation loss, `BASHPID` vs `$$`, log streams, argument-style helpers, `set -euo pipefail`, banner stream, task-id pattern), the error-handling model, a "verify before you document" recipe (`type ab::X::fn`) and an AI FAQ. Linked from the README header ("AI-Friendly Guide") and from `mkdocs.yml` nav.
+- **New: `examples/` — four runnable, tested example programs** (each executed against 2.3.4 before publishing, with a bilingual EN/AR README explaining the code line by line, and a verified function-signature table per example):
+  - `examples/hello/` — minimal boot + `str`/`fmt`/`log` (also documents that INFO/DEBUG go to stdout and WARN/ERROR/FATAL to stderr)
+  - `examples/backup-rotation/` — timestamped backups via `ab::file::backup`, sha256 verification, oldest-first retention rotation
+  - `examples/parallel-batch/` — `ab::task::run_pool` fan-out + explicit `run_async`/`wait_all`/`output` pattern (documents why `$()` capture is now safe)
+  - `examples/cli-tool/` — `cli` module: flags, options, subcommands, automatic `--help`/`--version`
+- **Fixed fabricated API reference: `docs/api/modules/uuid.md`** documented `ab::uuid::v4` / `ab::uuid::v1` / `ab::uuid::nil` — functions that **do not exist** anywhere in the codebase (there is no `uuid` module; `grep -rn "ab::uuid::" --include="*.sh"` returns nothing). The page now documents the real, verified API: `ab::crypto::uuid` (RFC-4122 v4 via kernel → `uuidgen` → `python3` → pure-bash fallback, implementation order verified) + `ab::validate::is_uuid` (format regex), each with copy-paste examples that were executed, and an explicit accuracy warning about the old fabricated names.
+- **Fixed broken README quick-start example**: `ab::log::success` is not a real function (removed; the 2 occurrences would fail on a user's machine) → replaced with `ab::log::info`. Module badge updated from the stale "29+" to the verified **46**.
+- **Fixed link rot in `docs/api/modules/log_advanced.md` and `store_advanced.md`** ("supplements the ain … API reference" → proper `[main … API reference]` link).
+- `mkdocs.yml`: nav gains "For AI Models" (top-level, second position) and "Runnable Examples (tested)"; all 82 nav references re-verified against the filesystem (0 missing).
+- `README.md`: top navigation now offers Quick Start → **AI-Friendly Guide** → **Runnable Examples** → API Reference; Links table gained the AI-models guide and the examples rows.
+
+### Verified
+- Full test suite: **66/66 test files green** after the task-module fix (24 assertions in `test_task.sh` including the 4 new regression assertions).
+- Every function name, number and example written into the new documentation was verified by execution (`type ab::X::fn`, live probes of `ab::str::trim`, `ab::fmt::bytes`, `ab::fmt::bytes 1048576 → 1.0 MB` truncation semantics, `ab::crypto::uuid` uniqueness, `ab::validate::is_uuid` accept/reject, `ab::task::run_pool`, `ab::cli::*` flags/options/commands, `ab::time::now`).
+
+---
+
 ## [2.3.3] — 2026-12-11
 
 ### Security
