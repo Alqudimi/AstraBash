@@ -66,14 +66,20 @@ _bench() {
   done
   local avg=$((total / runs))
   if [[ "${_QUIET}" == "0" ]]; then
+    # >&2: the progress table must NOT mix into stdout — callers capture
+    # the function's stdout as the numeric average (ms_xxx=$(_bench ...)).
     printf '  %-45s  avg=%4dms  min=%4dms  max=%4dms\n' \
-      "${label}" "${avg}" "${min}" "${max}"
+      "${label}" "${avg}" "${min}" "${max}" >&2
   fi
   printf '%d' "${avg}"
 }
 
 _section() {
-  [[ "${_QUIET}" == "0" ]] && printf '\n%b%s%b\n' "${_C_CYAN}" "$1" "${_C_RESET}"
+  # if-form: under `set -e`, a trailing `[[ ... ]] && cmd` returns 1 when the
+  # guard is false (quiet mode) and aborts the whole benchmark run.
+  if [[ "${_QUIET}" == "0" ]]; then
+    printf '\n%b%s%b\n' "${_C_CYAN}" "$1" "${_C_RESET}"
+  fi
 }
 
 _result() {

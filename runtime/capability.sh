@@ -195,7 +195,10 @@ ab::capability::_get_def() {
 ab::cap::json_get() {
   local json="$1" key="$2"
   local backend
-  backend="$(ab::capability::get "json" 2>/dev/null)"
+  # || printf '': capability::get returns 1 when no backend exists — without
+  # the rescue the assignment aborts the whole script under set -e; an empty
+  # backend falls through to the case's * branch, which is the intended path.
+  backend="$(ab::capability::get "json" 2>/dev/null || printf '')"
   case "${backend}" in
     jq)
       printf '%s' "${json}" | jq -r ".${key}" 2>/dev/null
@@ -218,7 +221,7 @@ ab::cap::json_get() {
 ab::cap::http_get() {
   local url="$1"
   local backend
-  backend="$(ab::capability::get "http" 2>/dev/null)"
+  backend="$(ab::capability::get "http" 2>/dev/null || printf '')"  # no backend: empty -> case * fallback
   case "${backend}" in
     curl) curl -fsSL "${url}" 2>/dev/null ;;
     wget) wget -qO- "${url}" 2>/dev/null ;;
@@ -236,7 +239,7 @@ ab::cap::http_get() {
 ab::cap::sha256() {
   local input="$1"
   local backend
-  backend="$(ab::capability::get "hash_sha256" 2>/dev/null)"
+  backend="$(ab::capability::get "hash_sha256" 2>/dev/null || printf '')"  # no backend: empty -> case * fallback
   case "${backend}" in
     sha256sum) printf '%s' "${input}" | sha256sum | cut -c1-64 ;;
     openssl) printf '%s' "${input}" | openssl dgst -sha256 | awk '{print $NF}' ;;
@@ -253,7 +256,7 @@ ab::cap::sha256() {
 ab::cap::b64_encode() {
   local input="$1"
   local backend
-  backend="$(ab::capability::get "base64" 2>/dev/null)"
+  backend="$(ab::capability::get "base64" 2>/dev/null || printf '')"  # no backend: empty -> case * fallback
   case "${backend}" in
     base64) printf '%s' "${input}" | base64 ;;
     openssl) printf '%s' "${input}" | openssl base64 ;;
@@ -268,7 +271,7 @@ ab::cap::b64_encode() {
 ab::cap::b64_decode() {
   local input="$1"
   local backend
-  backend="$(ab::capability::get "base64" 2>/dev/null)"
+  backend="$(ab::capability::get "base64" 2>/dev/null || printf '')"  # no backend: empty -> case * fallback
   case "${backend}" in
     base64) printf '%s' "${input}" | base64 -d ;;
     openssl) printf '%s' "${input}" | openssl base64 -d ;;

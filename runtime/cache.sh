@@ -168,7 +168,7 @@ ab::cache::l2::get() {
   [[ ! -f "${file}" ]] && return 1
 
   local expiry
-  expiry="$(head -1 "${file}" 2>/dev/null)"
+  expiry="$(head -1 "${file}" 2>/dev/null || printf '')"
 
   if [[ -z "${expiry}" ]]; then
     return 1
@@ -190,7 +190,10 @@ ab::cache::l2::has() {
   [[ ! -f "${file}" ]] && return 1
 
   local expiry
-  expiry="$(head -1 "${file}" 2>/dev/null)"
+  # || printf '': the file can be evicted concurrently between the -f check
+  # and this read (TOCTOU) — an empty expiry is already handled as a miss
+  # below; aborting the caller's script under set -e was never intended.
+  expiry="$(head -1 "${file}" 2>/dev/null || printf '')"
 
   if [[ -z "${expiry}" ]]; then
     return 1
@@ -245,7 +248,12 @@ ab::cache::get() {
   fi
 
   if ab::cache::l2::has "${key}"; then
-    val="$(ab::cache::l2::get "${key}")"
+    # || printf '': l2::get also returns 1 when the entry is evicted
+    # concurrently between l2::has and this read — treat as a cache miss.
+    val="$(ab::cache::l2::get "${key}" || printf '')"
+    if [[ -z "${val}" ]]; then
+      return 1
+    fi
     ab::cache::l1::set "${key}" "${val}" 0
     printf '%s' "${val}"
     return 0
@@ -284,7 +292,15 @@ ab::cache::memoize() {
   fi
 
   local result
-  result="$("${func}" "$@")"
+  # The wrapped function may legitimately fail; a failing producer must NOT
+  # abort the caller's script under set -e, and its (possibly partial) output
+  # must NOT be cached. Print the output and propagate the status instead.
+  local _rc=0
+  result="$("${func}" "$@" )" || _rc=$?
+  if (( _rc != 0 )); then
+    printf '%s' "${result}"
+    return "${_rc}"
+  fi
   ab::cache::set "${key}" "${result}" "${ttl}"
   printf '%s' "${result}"
 }
@@ -306,7 +322,9 @@ ab::cache::evict_expired() {
   now="$(_ab_cache_now)"
   local f expiry
   while IFS= read -r -d '' f; do
-    expiry="$(head -1 "${f}" 2>/dev/null)"
+    # || printf '': concurrent eviction can remove the file between the
+    # find listing and this read; empty expiry is skipped by the -n guard.
+    expiry="$(head -1 "${f}" 2>/dev/null || printf '')"
     if [[ -n "${expiry}" ]] && ((expiry > 0)) && ((now > expiry)); then
       rm -f "${f}" 2>/dev/null
     fi

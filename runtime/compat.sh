@@ -373,7 +373,9 @@ ab::compat::realpath() {
     else
       local _dir _base
       _dir="$(cd "$(dirname "${_path}")" 2>/dev/null && pwd -P)" || return 1
-      _base="$(basename "${_path}")"
+      # basename fails on an empty argument; degrade to empty instead of
+      # aborting the caller's script under set -e.
+      _base="$(basename "${_path}" 2>/dev/null || printf '')"
       printf '%s/%s' "${_dir}" "${_base}"
     fi
   fi
