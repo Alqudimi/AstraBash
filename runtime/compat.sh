@@ -48,6 +48,40 @@ ab::compat::_is_assoc() {
   [[ "${_cached}" == "1" ]]
 }
 
+# ab::compat::_safe_name NAME — strict shell identifier check.
+# The legacy eval fallbacks interpolate the array NAME into an eval string.
+# A name that is not a plain identifier can never reference a real variable,
+# so its only possible effect is code injection — reject it before eval.
+ab::compat::_safe_name() {
+  [[ "${1}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
+}
+
+# ab::compat::_safe_key KEY — conservative charset for LEGACY eval fallbacks.
+# The nameref fast path (bash 4.3+, declared -A) accepts ARBITRARY keys, so
+# this gate never affects it. The fallback templates embed the key literally
+# inside an eval string; any character able to break out of that template
+# (brackets, expansions, quotes, whitespace, separators) must be refused so
+# the fallback degrades safely instead of executing attacker text.
+ab::compat::_safe_key() {
+  [[ "${1}" =~ ^[A-Za-z0-9_.:@/+-]+$ ]]
+}
+
+# ab::compat::_fallback_eval CMD — run a legacy eval fallback with nounset
+# temporarily disabled. bash 4.x/5.x fires "unbound variable" on
+# ${undeclared[sub]} expansions even WITH a :- default (the expansion fails
+# before the default applies — same quirk assoc_count dances around), so the
+# legacy fallbacks must wrap their expansions in this dance to honour the
+# documented contracts ("prints empty string", "false") under set -u.
+ab::compat::_fallback_eval() {
+  local _nu=0
+  [[ "${-}" == *u* ]] && _nu=1
+  set +u
+  local _rc=0
+  eval "${1}" || _rc=$?
+  (( _nu )) && set -u || true
+  return "${_rc}"
+}
+
 # ---------------------------------------------------------------------------
 # Shell detection — sets AB_SHELL and AB_SHELL_VERSION (exported)
 # ---------------------------------------------------------------------------
@@ -113,13 +147,19 @@ ab::compat::assoc_get() {
     printf '%s' "${_ab_ref_get["${_key}"]:-}"
     return 0
   fi
-  if [[ "${AB_SHELL}" == "zsh" ]]; then
+  # Legacy fallback (zsh, bash < 4.3, or non-assoc name): NAME/KEY are
+  # interpolated into an eval template — only proceed when both are inert.
+  if ! ab::compat::_safe_name "${_arr}"; then
+    return 0   # documented contract: missing key prints empty string
+  fi
+  if [[ "${AB_SHELL}" == "zsh" ]] && ab::compat::_safe_key "${_key}"; then
     # zsh: ${map[$key]}
     # shellcheck disable=SC2154
-    eval "printf '%s' \"\${${_arr}[${_key}]}\""
-  else
-    eval "printf '%s' \"\${${_arr}[${_key}]:-}\""
+    ab::compat::_fallback_eval "printf '%s' \"\${${_arr}[${_key}]}\""
+  elif ab::compat::_safe_key "${_key}"; then
+    ab::compat::_fallback_eval "printf '%s' \"\${${_arr}[${_key}]:-}\""
   fi
+  # unsafe key (or undeclared name): print nothing, return 0 — never eval it
 }
 
 # ---------------------------------------------------------------------------
@@ -137,11 +177,13 @@ ab::compat::assoc_set() {
     _ab_ref_set["${_key}"]="${_val}"
     return 0
   fi
-  if [[ "${AB_SHELL}" == "zsh" ]]; then
-    eval "${_arr}[${_key}]=\"\${_val}\""
-  else
-    eval "${_arr}[${_key}]=\"\${_val}\""
+  # Legacy fallback: refuse unsafe names/keys instead of eval'ing them.
+  # (Both shell branches used the identical template — collapsed.)
+  if ! ab::compat::_safe_name "${_arr}" || ! ab::compat::_safe_key "${_key}"; then
+    printf '[compat] WARN: assoc_set rejected unsafe name/key: %s / %s\n' "${_arr}" "${_key}" >&2
+    return 1
   fi
+  ab::compat::_fallback_eval "${_arr}[${_key}]=\"\${_val}\""
 }
 
 # ---------------------------------------------------------------------------
@@ -156,11 +198,16 @@ ab::compat::assoc_has() {
     [[ -n "${_ab_ref_has["${_key}"]+x}" ]]
     return
   fi
+  # Legacy fallback: a key we cannot safely embed can never have been set
+  # through the guarded paths — report false instead of eval'ing it.
+  if ! ab::compat::_safe_name "${_arr}" || ! ab::compat::_safe_key "${_key}"; then
+    return 1
+  fi
   if [[ "${AB_SHELL}" == "zsh" ]]; then
-    eval "(( \${+${_arr}[${_key}]} ))"
+    ab::compat::_fallback_eval "(( \${+${_arr}[${_key}]} ))"
   else
-    eval "[[ -v ${_arr}[${_key}] ]]" 2>/dev/null || \
-      eval "[[ -n \"\${${_arr}[${_key}]+x}\" ]]"
+    ab::compat::_fallback_eval "[[ -v ${_arr}[${_key}] ]]" || \
+      ab::compat::_fallback_eval "[[ -n \"\${${_arr}[${_key}]+x}\" ]]"
   fi
 }
 
@@ -176,10 +223,15 @@ ab::compat::assoc_unset() {
     unset "_ab_ref_unset[${_key}]"
     return 0
   fi
+  # Legacy fallback: nothing meaningful to unset for hostile names/keys —
+  # degrade to a clean no-op instead of eval'ing attacker text.
+  if ! ab::compat::_safe_name "${_arr}" || ! ab::compat::_safe_key "${_key}"; then
+    return 0
+  fi
   if [[ "${AB_SHELL}" == "zsh" ]]; then
-    eval "unset \"${_arr}[${_key}]\""
+    ab::compat::_fallback_eval "unset \"${_arr}[${_key}]\""
   else
-    eval "unset '${_arr}[${_key}]'"
+    ab::compat::_fallback_eval "unset '${_arr}[${_key}]'"
   fi
 }
 
@@ -194,10 +246,13 @@ ab::compat::assoc_keys() {
     printf '%s ' "${!_ab_ref_keys[@]}"
     return 0
   fi
+  # Legacy fallback: only eval a plain identifier — invalid names have no
+  # keys, print nothing.
+  ab::compat::_safe_name "${_arr}" || return 0
   if [[ "${AB_SHELL}" == "zsh" ]]; then
-    eval "printf '%s ' \"\${(k)${_arr}[@]}\""
+    ab::compat::_fallback_eval "printf '%s ' \"\${(k)${_arr}[@]}\""
   else
-    eval "printf '%s ' \"\${!${_arr}[@]}\""
+    ab::compat::_fallback_eval "printf '%s ' \"\${!${_arr}[@]}\""
   fi
 }
 
@@ -218,7 +273,10 @@ ab::compat::assoc_count() {
   local _nu=0
   [[ "${-}" == *u* ]] && _nu=1
   set +u
-  if [[ "${AB_SHELL}" != "zsh" ]] && ab::compat::_is_assoc "${_arr_name}" &&
+  if ! ab::compat::_safe_name "${_arr_name}"; then
+    printf '[compat] WARN: assoc_count rejected unsafe array name: %s\n' "${_arr_name}" >&2
+    _count=0
+  elif [[ "${AB_SHELL}" != "zsh" ]] && ab::compat::_is_assoc "${_arr_name}" &&
     local -n _ab_ref_count="${_arr_name}" 2>/dev/null; then
     _count="${#_ab_ref_count[@]}" 2>/dev/null || _count=0
   elif [[ "${AB_SHELL}" == "zsh" ]]; then
@@ -228,10 +286,19 @@ ab::compat::assoc_count() {
   fi
   (( _nu )) && set -u || true
   if [[ -n "${_out_var}" ]]; then
-    eval "${_out_var}=${_count}"
-  else
+    # VAR is interpolated into an eval string: only a plain identifier may
+    # be assigned this way. An invalid name cannot be honoured — print the
+    # count on stdout (callers capturing output still get sane data) and
+    # fail loudly instead of silently storing nothing.
+    if ab::compat::_safe_name "${_out_var}"; then
+      eval "${_out_var}=${_count}"
+      return 0
+    fi
+    printf '[compat] WARN: assoc_count rejected unsafe output variable name: %s\n' "${_out_var}" >&2
     printf '%d' "${_count}"
+    return 1
   fi
+  printf '%d' "${_count}"
 }
 
 # ---------------------------------------------------------------------------
