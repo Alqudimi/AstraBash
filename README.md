@@ -1,11 +1,11 @@
 <div align="center">
 
-<img src="https://img.shields.io/badge/AstraBash-v2.3.3-6366f1?style=for-the-badge&logo=gnu-bash&logoColor=white" alt="AstraBash v2.3.3"/>
+<img src="https://img.shields.io/badge/AstraBash-v2.3.4-6366f1?style=for-the-badge&logo=gnu-bash&logoColor=white" alt="AstraBash v2.3.4"/>
 <img src="https://img.shields.io/badge/Bash-4.4%2B-4EAA25?style=for-the-badge&logo=gnu-bash&logoColor=white" alt="Bash 4.4+"/>
 <img src="https://img.shields.io/badge/Zsh-5.0%2B-F15A24?style=for-the-badge" alt="Zsh 5.0+"/>
 <img src="https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge" alt="MIT License"/>
 <img src="https://img.shields.io/badge/Tests-1517%2B_Assertions-3b82f6?style=for-the-badge" alt="Tests"/>
-<img src="https://img.shields.io/badge/Modules-29%2B-f59e0b?style=for-the-badge" alt="29+ Modules"/>
+<img src="https://img.shields.io/badge/Modules-46-f59e0b?style=for-the-badge" alt="46 Modules"/>
 
 <br/>
 <br/>
@@ -18,7 +18,7 @@
 
 <br/>
 
-[**Quick Start**](#-quick-start) · [**Documentation**](docs/introduction/overview.md) · [**API Reference**](docs/api/index.md) · [**Examples**](docs/examples/) · [**Wiki**](wiki/) · [**Contributing**](CONTRIBUTING.md)
+[**Quick Start**](#-quick-start) · [**AI-Friendly Guide**](docs/for-ai-models.md) · [**Runnable Examples**](examples/) · [**API Reference**](docs/api/index.md) · [**Wiki**](wiki/) · [**Contributing**](CONTRIBUTING.md)
 
 <br/>
 
@@ -46,7 +46,7 @@ TID2="${_AB_TASK_LAST_ID}"
 ab::task::wait "${TID}"
 ab::task::wait "${TID2}"
 
-ab::log::success "Pipeline complete"
+ab::log::info "Pipeline complete"
 ```
 
 This is real, production-ready shell code. No hacks. No globals. No mess.
@@ -201,7 +201,7 @@ source ~/.local/share/astrabash/astrabash.sh
 ab::import log str
 
 ab::log::info "Hello from AstraBash!"
-ab::log::success "Version: $(ab::version)"
+ab::log::info "Version: $(ab::version)"
 
 name="world"
 upper="$(ab::str::upper "${name}")"
@@ -329,6 +329,8 @@ See the full [Roadmap](ROADMAP.md).
 
 | Resource | Link |
 |---|---|
+| 🤖 AI Models Guide | [docs/for-ai-models.md](docs/for-ai-models.md) — for ChatGPT, Claude, DeepSeek, Gemini and every code-generating system |
+| ▶️ Runnable Examples | [examples/](examples/) — complete, tested, copy-paste programs |
 | 📖 Documentation | [docs/](docs/introduction/overview.md) |
 | 🔧 API Reference | [docs/api/](docs/api/index.md) |
 | 📚 Tutorials | [docs/tutorials/](docs/tutorials/) |

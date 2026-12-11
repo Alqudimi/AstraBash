@@ -1,111 +1,92 @@
-# uuid — UUID Generation
+# UUID — Generation and Validation
 
-The `uuid` module generates and validates RFC 4122 UUIDs (v1 and v4).
+> **Important accuracy note:** AstraBash has **no standalone `uuid` module**.
+> Earlier versions of this page documented `ab::uuid::v4` / `ab::uuid::v1` /
+> `ab::uuid::nil` — those functions do **not exist** anywhere in the codebase.
+> UUID functionality lives in two other verified places, documented below.
+
+**ملاحظة دقة مهمة:** لا توجد وحدة `uuid` مستقلة في AstraBash. نسخ سابقة من هذه
+الصفحة وثّقت دوال `ab::uuid::v4` وغيرها — هذه الدوال **غير موجودة** إطلاقًا في
+الكود. وظيفة UUID موجودة في مكانين حقيقيين موثّقين أدناه.
+
+Use `bash -c 'source astrabash.sh; ab::import crypto; type ab::crypto::uuid'`
+to verify any function before relying on it.
+
+---
+
+## Generation — `crypto` module | التوليد — وحدة crypto
+
+### `ab::crypto::uuid`
+
+Generate a random **RFC 4122 v4** UUID (36 characters, lowercase, hyphenated).
 
 ```bash
-ab::import uuid
+ab::import crypto
+ID="$(ab::crypto::uuid)"
+echo "${ID}"
+# → e.g. "33724083-85e6-48af-8656-20ec21c39a8a"   (every call is unique)
+```
+
+**Implementation order (verified in `modules/crypto/crypto.sh`):**
+1. `/proc/sys/kernel/random/uuid` (Linux kernel generator)
+2. `uuidgen` (converted to lowercase)
+3. `python3 -c "import uuid; print(uuid.uuid4())"`
+4. Pure-bash fallback from `ab::crypto::random_hex 32` (formats a v4 UUID)
+
+**ترتيب التنفيذ (مُتحقق من `modules/crypto/crypto.sh`):** نواة لينكس أولًا، ثم
+`uuidgen`، ثم بايثون، ثم بديل شل صرف — فالدالة تعمل على أي نظام تقريبًا.
+
+### Other random helpers in `crypto`
+
+| Function | Purpose | الغرض |
+|---|---|---|
+| `ab::crypto::random_bytes N` | N random bytes | بايتات عشوائية |
+| `ab::crypto::random_hex N` | N random hex chars | سداسي عشوائي |
+| `ab::crypto::random_string N` | N random printable chars | سلسلة عشوائية |
+
+---
+
+## Validation — `validate` module | التحقق — وحدة validate
+
+### `ab::validate::is_uuid STRING`
+
+Returns rc 0 when `STRING` is a well-formed UUID, rc 1 otherwise (pure-bash regex, no external tools):
+
+```bash
+ab::import validate
+ab::validate::is_uuid "33724083-85e6-48af-8656-20ec21c39a8a" && echo "valid"   # → valid
+ab::validate::is_uuid "not-a-uuid" || echo "rejected"                          # → rejected
+```
+
+Pattern used (verified): `^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`
+— accepts any version nibble; it validates **format**, not cryptographic provenance.
+
+النمط يتحقق من **الشكل** لا من أصل التوليد.
+
+---
+
+## Complete runnable example | مثال كامل قابل للتشغيل
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+AB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "${AB_ROOT}/astrabash.sh" 2>/dev/null
+ab::import crypto validate log
+
+ID="$(ab::crypto::uuid)"
+if ab::validate::is_uuid "${ID}"; then
+  ab::log::info "generated valid UUID: ${ID}"
+else
+  ab::log::error "generated an invalid UUID: ${ID}"
+  exit 1
+fi
 ```
 
 ---
 
-## Generation
+## See also | انظر أيضًا
 
-### `ab::uuid::v4`
-
-Generate a random UUID v4.
-
-```bash
-ID="$(ab::uuid::v4)"
-echo "${ID}"   # → e.g., "a3f2c1d8-7b4e-4f5a-9c2d-1e8f3b6a7c5d"
-```
-
-### `ab::uuid::v1`
-
-Generate a time-based UUID v1.
-
-```bash
-ID="$(ab::uuid::v1)"
-```
-
-### `ab::uuid::nil`
-
-Print the nil UUID (all zeros).
-
-```bash
-ab::uuid::nil   # → 00000000-0000-0000-0000-000000000000
-```
-
----
-
-## Validation
-
-### `ab::uuid::valid UUID`
-
-Exit 0 if UUID is a valid v4 or v1 UUID.
-
-```bash
-ab::uuid::valid "a3f2c1d8-7b4e-4f5a-9c2d-1e8f3b6a7c5d" && echo "valid"
-ab::uuid::valid "not-a-uuid"                              || echo "invalid"
-```
-
-### `ab::uuid::version UUID`
-
-Print the UUID version (1–5).
-
-```bash
-ab::uuid::version "a3f2c1d8-7b4e-4f5a-9c2d-1e8f3b6a7c5d"  # → 4
-```
-
----
-
-## Formatting
-
-### `ab::uuid::strip UUID`
-
-Remove hyphens from UUID.
-
-```bash
-ab::uuid::strip "a3f2c1d8-7b4e-4f5a-9c2d-1e8f3b6a7c5d"
-# → a3f2c1d87b4e4f5a9c2d1e8f3b6a7c5d
-```
-
-### `ab::uuid::upper UUID`
-
-Convert UUID to uppercase.
-
-```bash
-ab::uuid::upper "a3f2c1d8-7b4e-4f5a-9c2d-1e8f3b6a7c5d"
-# → A3F2C1D8-7B4E-4F5A-9C2D-1E8F3B6A7C5D
-```
-
----
-
-## Use as Unique IDs
-
-```bash
-# Generate unique filename
-TMPFILE="/tmp/work-$(ab::uuid::v4).tmp"
-
-# Generate request ID
-REQUEST_ID="$(ab::uuid::v4)"
-ab::log::info "Request ${REQUEST_ID}: Processing started"
-
-# Generate API key-style ID
-API_KEY="ak_$(ab::uuid::v4 | ab::uuid::strip)"
-echo "API Key: ${API_KEY}"
-```
-
----
-
-## Backend Notes
-
-- Prefers `uuidgen` utility when available
-- Falls back to `/dev/urandom` + `printf` for pure-shell generation
-- Check with `${AB_CAP_UUID}` (set to `uuidgen` or `shell`)
-
----
-
-## See Also
-
-- [crypto module](../index.md) — hashing and checksums
-- [store module](../index.md#store) — store by UUID key
+- Full crypto API: [crypto.md](crypto.md)
+- Full validate API: [validate.md](validate.md)
+- AI-models guide: [../for-ai-models.md](../for-ai-models.md) (section 7 — verify before documenting)

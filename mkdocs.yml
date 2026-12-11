@@ -125,6 +125,7 @@ extra:
 
 nav:
   - Home: index.md
+  - For AI Models: for-ai-models.md
   - Getting Started:
     - Quick Start: ../QUICKSTART.md
     - Installation: ../INSTALL.md
@@ -216,6 +217,7 @@ nav:
     - CI/CD Pipelines: cookbook/ci-cd-pipelines.md
     - Data Processing: cookbook/data-processing.md
   - Examples:
+    - Runnable Examples (tested): ../examples/README.md
     - Parallel Processing: examples/parallel-processing.md
     - Deployment Scripts: examples/deployment-scripts.md
     - System Administration: examples/system-administration.md
