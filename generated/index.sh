@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # AstraBash Module Index
-# Generator: ab v2.3.4 (ab build)
+# Generator: ab v2.3.5 (ab build)
 
 # Modules registered in this index:
 # - ansi                  modules/ansi

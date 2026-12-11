@@ -111,13 +111,36 @@ the calling script itself:
 - `runtime/error.sh` — `ab::assert` evaluates the caller's condition string
   (that is the API: pass a shell condition).
 
+## FIXED (follow-up round, 2026-12-12)
+
+- `ab::compat::assoc_count` — recommendation 2 of this log implemented: both
+  the array NAME and the output VAR are validated (`^[A-Za-z_][A-Za-z0-9_]*$`)
+  before any eval. Invalid VAR → stderr warning, count still printed on
+  stdout, rc=1. Invalid array name → warning + count 0.
+- The legacy eval fallbacks of `assoc_get/set/has/unset/keys` are now gated by
+  `ab::compat::_safe_name` / `_safe_key`: a non-identifier array name can
+  never reference a variable (its only possible effect was code injection),
+  and fallback-path keys are restricted to an inert charset so they cannot
+  break out of the eval templates. The bash 4.3+ nameref fast path still
+  accepts arbitrary keys — unchanged. New regression suite:
+  `tests/runtime/test_compat.sh` (35 assertions, injection attempts proven
+  side-effect free).
+- `ab::compat::_fallback_eval` wraps every legacy eval in the `set +u` dance:
+  bash fires "unbound variable" on `${undeclared[sub]}` even WITH a `:-`
+  default, which previously violated the documented "prints empty string"
+  contract under `set -euo pipefail`.
+
 ## Recommendations (next runs)
 
 1. Migrate the remaining array-name evals (`arr`, `schema`, `ui`, `queue`) to
    namerefs (`local -n`) where bash ≥ 4.3 semantics suffice.
-2. Validate `ab::compat::assoc_count NAME VAR` — the VAR output name is
-   eval-interpolated; restrict it to `^[A-Za-z_][A-Za-z0-9_]*$`.
+2. ~~Validate `ab::compat::assoc_count NAME VAR`~~ — DONE 2026-12-12 (see
+   FIXED above); the same `_safe_name`/`_safe_key` gates now cover the
+   fallback paths of all `assoc_*` helpers.
 3. Add a zsh CI job (zsh 5.0+) so the zsh branches of `compat.sh` can be
    hardened and verified; then migrate them to `typeset -n`.
 4. Keep this log updated whenever a new `eval` is introduced — the PR checklist
    in CONTRIBUTING should link here.
+5. `tests/bench_advanced.sh` is OOM-killed (exit 137) on constrained runners
+   late in its run — out of `tests/runner.sh` scope but should be split or
+   capped before being wired into CI.

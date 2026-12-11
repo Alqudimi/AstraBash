@@ -6,6 +6,69 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.5] — 2026-12-12
+
+### Fixed
+- **Byte-reproducible `ab build`.** Generated artifacts (`generated/autoload.map`,
+  `generated/index.sh`, `generated/manifests.cache`, `ab bundle` output) iterated
+  manifests in raw `find(1)` order — filesystem-dependent — and stamped a volatile
+  `# Generated: <UTC>` header, so two builds of identical sources produced different
+  bytes and dirtied `generated/` on every run. Iteration is now `LC_ALL=C sort -z`
+  and headers carry the stable tool version (`# Generator: ab vX.Y.Z`). New hermetic
+  regression suite `tests/integration/test_build_determinism.sh` (8 assertions):
+  two consecutive `ab build` + `ab bundle` runs in a scratch copy must be
+  byte-identical; header stability and sorted inventory asserted.
+- **Command-injection surface in the compat layer's legacy eval fallbacks**
+  (follow-up to the 2.3.3 audit, recommendation #2 implemented). `assoc_get/set/
+  has/unset/keys` fallback templates interpolate the array NAME and KEY into an
+  eval string; a non-identifier name could never reference a real variable — its
+  only possible effect was executing attacker text. New internal gates
+  `ab::compat::_safe_name` (strict identifier check) and `ab::compat::_safe_key`
+  (inert charset for fallback-path keys) refuse unsafe input and degrade to the
+  documented contracts (empty / false / clean no-op / warn+rc=1) instead of eval.
+  The bash 4.3+ nameref fast path still accepts arbitrary keys — unchanged.
+  `ab::compat::assoc_count NAME VAR` now validates BOTH the array name and the
+  output VAR; an invalid VAR fails loudly (stderr warning + count on stdout +
+  rc=1) instead of eval-interpolating whatever text arrived.
+- **`set -u` contract violation in the same fallbacks** (found while writing the
+  new suite): bash fires "unbound variable" on `${undeclared[sub]}` even WITH a
+  `:-` default, so `assoc_get` on an undeclared name aborted instead of printing
+  the empty string under `set -euo pipefail`. Every legacy eval now runs through
+  `ab::compat::_fallback_eval`, which wraps the expansion in the `set +u` dance
+  (the same workaround `assoc_count` already had).
+- **`ab::cap::{json_get,http_get,sha256,b64_encode,b64_decode}` aborted the whole
+  user script under `set -e` whenever no backend was installed.** `ab::capability::get`
+  returns 1 BY DESIGN for a missing backend; the bare assignment propagated that
+  as a fatal error instead of reaching the intended `case *` fallback. All five
+  now rescue with `|| printf ''`.
+- **L2 cache TOCTOU races under concurrent eviction.** `head -1` expiry reads in
+  `ab::cache::l2::get/l2::has/evict_expired` aborted if the entry file vanished
+  between the `-f` check / `find` listing and the read (evict_expired deletes
+  files concurrently). Rescued with `|| printf ''` — an empty expiry is already
+  handled as a miss. `ab::cache::get`'s `l2::has → l2::get` race now degrades to
+  a miss; `ab::cache::memoize` no longer aborts when the wrapped producer fails —
+  it prints the partial output, propagates the exit status, and does NOT cache
+  failed output.
+- **`tests/bench_core.sh` crashed in default (non-quiet) mode** — `_bench()`
+  printed its progress table to stdout, corrupting the captured numeric average
+  (`ms=$(_bench …)`), so arithmetic received the label text ("minimal: unbound
+  variable"). Progress now goes to stderr. Also `_section()` used
+  `[[ … ]] && printf`, which under `set -e` aborted `--quiet` runs at the first
+  section (false guard returns 1); converted to if-form. Both modes verified
+  green (17 passed / 0 failed).
+
+### Added
+- **`tests/runtime/test_compat.sh`** — first dedicated compat-layer suite
+  (35 assertions): arbitrary-key literal storage on the nameref path, injection
+  attempts proven side-effect free on the fallback path, `assoc_count` VAR
+  validation, `set -u` restoration, legacy indexed-array semantics.
+- **`tests/integration/test_build_determinism.sh`** — byte-reproducibility
+  regression (see Fixed above).
+- **`docs/security/audit-log.md`** — "FIXED (follow-up round, 2026-12-12)"
+  section documenting the compat gating; recommendation #2 marked DONE.
+
+---
+
 ## [2.3.4] — 2026-12-11
 
 ### Fixed
