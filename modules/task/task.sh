@@ -50,8 +50,25 @@ ab::task::get_max_jobs() { printf '%d' "${_AB_TASK_MAX_JOBS}"; }
 # Internal: generate unique task ID
 # ---------------------------------------------------------------------------
 _ab_task_new_id() {
-  _AB_TASK_COUNTER=$((_AB_TASK_COUNTER + 1))
-  printf 'task_%d' "${_AB_TASK_COUNTER}"
+  # NOTE: the counter MUST live in a file. The documented usage
+  #   TID="$(ab::task::run_async ...)"
+  # executes this function inside a command-substitution subshell, so any
+  # in-memory counter increment is lost and every task would collide on
+  # the same id "task_1" (status/rc/output files would overwrite each
+  # other). The per-shell _AB_TASK_TMPDIR makes the file counter private
+  # to this shell instance, and id creation is sequential by design
+  # (background workers never mint ids), so no locking is required.
+  local cfile="${_AB_TASK_TMPDIR}/.counter"
+  mkdir -p "${_AB_TASK_TMPDIR}" 2>/dev/null || true
+  local n=0
+  if [[ -f "${cfile}" ]]; then
+    n="$(cat "${cfile}" 2>/dev/null || printf '0')"
+    [[ "${n}" =~ ^[0-9]+$ ]] || n=0
+  fi
+  n=$(( n + 1 ))
+  printf '%d' "${n}" >"${cfile}" 2>/dev/null || true
+  _AB_TASK_COUNTER="${n}"
+  _AB_TASK_NEW_ID="$(printf 'task_%d' "${n}")"
 }
 
 _ab_task_output_file() { printf '%s/%s.out' "${_AB_TASK_TMPDIR}" "$1"; }
@@ -90,7 +107,8 @@ ab::task::run_async() {
   done
 
   local task_id
-  task_id="$(_ab_task_new_id)"
+  _ab_task_new_id                       # sets _AB_TASK_NEW_ID in this shell
+  task_id="${_AB_TASK_NEW_ID}"
   local out_file err_file
   out_file="$(_ab_task_output_file "${task_id}")"
   err_file="$(_ab_task_err_file "${task_id}")"
@@ -273,7 +291,9 @@ ab::task::run_parallel() {
     done
 
     # shellcheck disable=SC2086
-    ab::task::run_async ${cmd}
+    # >/dev/null: run_async prints the minted task id — inside run_parallel
+    # that would leak into the caller's stdout.
+    ab::task::run_async ${cmd} >/dev/null
     task_ids+=("${_AB_TASK_LAST_ID}")
     running=$((running + 1))
   done
@@ -311,7 +331,7 @@ ab::task::run_pool() {
       ec="$(ab::task::exit_code "${done_id}")"
       [[ "${ec}" -ne 0 ]] && failed=$((failed + 1)) || true
     done
-    ab::task::run_async "${cmd[@]}" "${input}"
+    ab::task::run_async "${cmd[@]}" "${input}" >/dev/null
     task_ids+=("${_AB_TASK_LAST_ID}")
     running=$((running + 1))
   done

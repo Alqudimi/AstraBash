@@ -145,6 +145,26 @@ SUM="$(ab::task::reduce _add 0 1 2 3 4 5)"
 _t_eq "reduce: sum 0..5" "15" "${SUM}"
 
 # ---------------------------------------------------------------------------
+_t_hdr "Unique task IDs (regression: subshell counter)"
+
+# The documented pattern TID="$(ab::task::run_async ...)" runs inside a
+# command-substitution subshell. The counter used to be in-memory only, so
+# EVERY task minted the same id "task_1" and their status/rc/output files
+# collided. Regression: ids captured via $() must be unique and concurrent
+# tasks must keep separate status files.
+A="$(ab::task::run_async sleep 0.15)"
+B="$(ab::task::run_async sleep 0.15)"
+C="$(ab::task::run_async sleep 0.15)"
+[[ -n "${A}" && -n "${B}" && -n "${C}" && "${A}" != "${B}" && "${B}" != "${C}" && "${A}" != "${C}" ]] &&
+  _t_ok "ids unique across \$() calls: ${A} ${B} ${C}" ||
+  _t_fail "ids unique across \$() calls" "${A} ${B} ${C} distinct" "${A} ${B} ${C}"
+
+ab::task::wait_all
+_t_true "wait_all: all three finished" ab::task::is_done "${A}"
+_t_true "wait_all: B done" ab::task::is_done "${B}"
+_t_true "wait_all: C done" ab::task::is_done "${C}"
+
+# ---------------------------------------------------------------------------
 _t_hdr "Cleanup"
 
 ab::task::cleanup
