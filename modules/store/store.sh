@@ -437,11 +437,26 @@ ab::store::import() {
   local line key value
   while IFS= read -r line; do
     [[ "${line}" =~ ^[[:space:]]*# ]] && continue
-    [[ -z "${line}" ]] && continue
+    # Trim leading whitespace, then an optional "export " prefix
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ "${line}" == export\ * ]] && line="${line#export }"
     key="${line%%=*}"
     value="${line#*=}"
-    # eval to handle quoted values from export
-    eval "ab::store::set \"${key}\" ${value} 0 \"${store}\""
+    # Trim trailing whitespace from the key
+    key="${key%"${key##*[![:space:]]}"}"
+    [[ -z "${key}" ]] && continue
+    # Strip ONE pair of matching surrounding quotes from the value.
+    # NO eval here: file content is untrusted input — the previous
+    # `eval "ab::store::set \"${key}\" ${value} …"` executed command
+    # substitutions and backticks embedded in the file (CVE-class bug).
+    if [[ "${value}" == '"'*'"' && "${#value}" -ge 2 ]]; then
+      value="${value#\"}"
+      value="${value%\"}"
+    elif [[ "${value}" == "'"*"'" && "${#value}" -ge 2 ]]; then
+      value="${value#\'}"
+      value="${value%\'}"
+    fi
+    ab::store::set "${key}" "${value}" 0 "${store}"
   done <"${file}"
 }
 

@@ -147,6 +147,51 @@ ab::store::destroy "${TEST_STORE}"
 _t_false "destroy: store dir removed" test -d "${_AB_STORE_BASE_DIR}/${TEST_STORE}"
 
 # ---------------------------------------------------------------------------
+_t_hdr "Import (no-eval: file content must never execute)"
+
+_IMP_DIR="$(mktemp -d /tmp/ab_store_imp.XXXXXX)"
+_IMP_FILE="${_IMP_DIR}/import.env"
+_IMP_MARKER="${_IMP_DIR}/pwned.marker"
+cat >"${_IMP_FILE}" <<'EOF'
+# comment line must be skipped
+
+PLAIN=hello
+SPACED=hello world   two
+DQUOTED="double quoted"
+SQUOTED='single quoted'
+export EXPORTED=yes
+EVIL=$(printf pwned > __MARKER__)
+BACKTICK=`__MARKER__2`
+INJ_KEY"; rm -rf __MARKER__3=naughty
+EOF
+sed -i "s|__MARKER__3|${_IMP_DIR}/m3|; s|__MARKER__2|${_IMP_MARKER}.bt|; s|__MARKER__|${_IMP_MARKER}|" "${_IMP_FILE}"
+
+IMP_STORE="import_store_$$"
+ab::store::open "${IMP_STORE}"
+ab::store::import "${_IMP_FILE}" "${IMP_STORE}"
+
+_t_eq "import: plain value" "hello" "$(ab::store::get PLAIN "${IMP_STORE}")"
+_t_eq "import: spaces preserved verbatim" "hello world   two" "$(ab::store::get SPACED "${IMP_STORE}")"
+_t_eq "import: double quotes stripped" "double quoted" "$(ab::store::get DQUOTED "${IMP_STORE}")"
+_t_eq "import: single quotes stripped" "single quoted" "$(ab::store::get SQUOTED "${IMP_STORE}")"
+_t_eq "import: export prefix handled" "yes" "$(ab::store::get EXPORTED "${IMP_STORE}")"
+
+# THE SECURITY ASSERTION: embedded command substitutions / backticks must be
+# stored LITERALLY and must NOT have been executed.
+_t_eq "import: \$( ) stored literally, not executed" \
+  '$(printf pwned > '"${_IMP_MARKER}"')' \
+  "$(ab::store::get EVIL "${IMP_STORE}")"
+[[ ! -e "${_IMP_MARKER}" ]] && _t_ok "security: \$( ) did NOT execute" || _t_fail "security: \$( ) did NOT execute" "no marker file" "marker exists"
+[[ ! -e "${_IMP_MARKER}.bt" ]] && _t_ok "security: backticks did NOT execute" || _t_fail "security: backticks did NOT execute" "no marker" "marker exists"
+[[ ! -e "${_IMP_DIR}/m3" ]] && _t_ok "security: injection via key did NOT execute" || _t_fail "security: injection via key did NOT execute" "no marker" "marker exists"
+_ab_hostile_key='INJ_KEY"; rm -rf '"${_IMP_DIR}"'/m3'
+_ab_inj_val="$(ab::compat::assoc_get _AB_STORE_L1 "${IMP_STORE}:${_ab_hostile_key}" 2>/dev/null || printf '')"
+_t_eq "security: hostile key stored as plain data" "naughty" "${_ab_inj_val}"
+
+rm -rf "${_IMP_DIR}"
+ab::store::destroy "${IMP_STORE}" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"
