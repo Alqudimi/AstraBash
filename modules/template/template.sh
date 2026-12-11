@@ -420,6 +420,13 @@ ab::template::pop_context() {
     [[ -z "${line}" ]] && continue
     k="${line%%=*}"
     v="${line#*=}"
+    # Values are %q-quoted by push_context, so the eval below decodes them
+    # safely. KEYS however are interpolated into the eval string — validate
+    # them so a crafted key can never break out of the quoting.
+    if [[ ! "${k}" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]]; then
+      printf '[template] WARN: skipping restore of invalid var key: %s\n' "${k}" >&2
+      continue
+    fi
     eval "ab::compat::assoc_set _AB_TPL_VARS \"${k}\" ${v}"
   done <<<"${snapshot}"
 }
