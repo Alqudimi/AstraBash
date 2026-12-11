@@ -35,7 +35,7 @@ set -euo pipefail
 _AB_BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AB_ROOT_DIR="$(cd "${_AB_BIN_DIR}/.." && pwd)"
 
-readonly AB_CLI_VERSION="2.3.2"
+readonly AB_CLI_VERSION="2.3.3"
 
 _ab_color_red="\033[0;31m"
 _ab_color_green="\033[0;32m"
@@ -224,7 +224,12 @@ _ab_cmd_build() {
       )"
       local dir
       dir="$(dirname "${mf}")"
-      [[ -n "${id}" ]] && printf '# - %-20s  %s\n' "${id}" "${dir}"
+      # Emit paths RELATIVE to the repository root: absolute build-machine
+      # paths (e.g. /home/…/AstraBash/modules/git) are meaningless on any
+      # other clone. Consumers of index.sh only read it for inventory.
+      local rel_dir="${dir#"${AB_ROOT_DIR}"/}"
+      [[ "${rel_dir}" == "${dir}" ]] && rel_dir="${dir}"   # outside root: keep as-is
+      [[ -n "${id}" ]] && printf '# - %-20s  %s\n' "${id}" "${rel_dir}"
     done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null)
   } >"${generated_dir}/index.sh"
   _ab_ok "index.sh generated"

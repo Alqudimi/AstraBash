@@ -1,5 +1,5 @@
 # AstraBash Manifests Cache
-# Generated: 2026-12-10T21:12:49Z
+# Generated: 2026-12-11T00:14:47Z
 # Format: ID|VERSION|LAZY|DEPS|REQUIRES|TAGS|EXPORTS|DIR
 # Used by AB_BOOT_MODE=ultra for zero-subshell, zero-find boot
 #
