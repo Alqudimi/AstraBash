@@ -177,14 +177,16 @@ _ab_cmd_build() {
       _ab_warn "Syntax error in: ${manifest_file}"
       error_count=$((error_count + 1))
     fi
-  done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null)
+  done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null | LC_ALL=C sort -z)
   _ab_ok "Found ${manifest_count} manifests (${error_count} errors)"
 
   # 2. Generate autoload.map
   _ab_step "Generating autoload.map..."
   {
     printf '# AstraBash Autoload Map\n'
-    printf '# Generated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    # Deterministic header: volatile timestamps would dirty generated/ on
+    # every build and defeat byte-reproducibility. Tool version is stable.
+    printf '# Generator: ab v%s (ab build)\n' "${AB_CLI_VERSION}"
     printf '# Format: FUNCTION_NAME|MODULE_ID\n#\n'
 
     while IFS= read -r -d '' mf; do
@@ -203,7 +205,7 @@ _ab_cmd_build() {
       for fn in ${funcs}; do
         [[ -n "${fn}" && -n "${mod_id}" ]] && printf '%s|%s\n' "${fn}" "${mod_id}"
       done
-    done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null)
+    done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null | LC_ALL=C sort -z)
   } >"${generated_dir}/autoload.map"
   local fn_count
   fn_count="$(grep -c '|' "${generated_dir}/autoload.map" 2>/dev/null || echo 0)"
@@ -214,7 +216,7 @@ _ab_cmd_build() {
   {
     printf '#!/usr/bin/env bash\n'
     printf '# AstraBash Module Index\n'
-    printf '# Generated: %s\n\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf '# Generator: ab v%s (ab build)\n\n' "${AB_CLI_VERSION}"
     printf '# Modules registered in this index:\n'
     while IFS= read -r -d '' mf; do
       local id
@@ -230,7 +232,7 @@ _ab_cmd_build() {
       local rel_dir="${dir#"${AB_ROOT_DIR}"/}"
       [[ "${rel_dir}" == "${dir}" ]] && rel_dir="${dir}"   # outside root: keep as-is
       [[ -n "${id}" ]] && printf '# - %-20s  %s\n' "${id}" "${rel_dir}"
-    done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null)
+    done < <(find "${modules_dir}" -maxdepth 2 -name "manifest.sh" -print0 2>/dev/null | LC_ALL=C sort -z)
   } >"${generated_dir}/index.sh"
   _ab_ok "index.sh generated"
 
@@ -286,7 +288,7 @@ _ab_cmd_generate() {
   # ── autoload.map ────────────────────────────────────────────────────────────
   {
     printf '# AstraBash Autoload Map\n'
-    printf '# Generated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf '# Generator: ab v%s (ab generate)\n' "${AB_CLI_VERSION}"
     printf '# Format: FUNCTION_NAME|MODULE_ID\n#\n'
 
     while IFS= read -r -d '' mf; do
@@ -320,7 +322,7 @@ _ab_cmd_generate() {
   # Format v2: ID|VERSION|LAZY|DEPS|REQUIRES|TAGS|EXPORTS|DIR  (8 pipe-separated fields)
   {
     printf '# AstraBash Manifests Cache\n'
-    printf '# Generated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf '# Generator: ab v%s (ab generate)\n' "${AB_CLI_VERSION}"
     printf '# Format: ID|VERSION|LAZY|DEPS|REQUIRES|TAGS|EXPORTS|DIR\n'
     printf '# Used by AB_BOOT_MODE=ultra for zero-subshell, zero-find boot\n#\n'
 
@@ -379,7 +381,7 @@ _ab_cmd_bundle() {
   {
     printf '#!/usr/bin/env bash\n'
     printf '# AstraBash Production Bundle v%s\n' "${AB_CLI_VERSION}"
-    printf '# Generated: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    printf '# Generator: ab v%s (ab bundle)\n' "${AB_CLI_VERSION}"
     printf '# DO NOT EDIT — regenerate with: ab bundle\n\n'
 
     # Bundle order: runtime subsystems then modules
@@ -417,7 +419,7 @@ _ab_cmd_bundle() {
       else
         cat "${impl}"
       fi
-    done < <(find "${AB_ROOT_DIR}/modules" -name "*.sh" ! -name "manifest.sh" -print0 2>/dev/null)
+    done < <(find "${AB_ROOT_DIR}/modules" -name "*.sh" ! -name "manifest.sh" -print0 2>/dev/null | LC_ALL=C sort -z)
 
   } >"${output}"
 
