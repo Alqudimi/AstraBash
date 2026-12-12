@@ -152,9 +152,17 @@ ab::queue::flush() {
 
 # ---------------------------------------------------------------------------
 # ab::queue::to_array NAME ARRAY_NAME — copy items into named array
+# ARRAY_NAME must be a plain shell identifier: it is interpolated into an
+# eval string and passed to `read -ra`, so any other shape could only ever
+# execute attacker text or abort the caller under set -e — never reference
+# a real array. Invalid names are rejected loudly (warn + rc=1).
 # ---------------------------------------------------------------------------
 ab::queue::to_array() {
   local id="$1" arr_name="$2"
+  if [[ ! "${arr_name}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    printf '[queue] WARN: to_array rejected unsafe array name: %s\n' "${arr_name}" >&2
+    return 1
+  fi
   local data="${_AB_Q_DATA["${id}"]:-}"
   if [[ -z "${data}" ]]; then
     eval "${arr_name}=()"

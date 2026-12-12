@@ -115,5 +115,29 @@ ab::queue::destroy tq_prio
 ab::queue::destroy tq_arr
 _t_ok "destroy: all ok"
 
+printf '\n\033[1;33m── Security: to_array rejects non-identifier names (v2.3.6) ──\033[0m\n'
+# Regression: ARRAY_NAME was interpolated into eval "${arr_name}=()" and
+# handed to `read -ra` — a hostile name that parsed as shell code EXECUTED
+# arbitrary commands (injection confirmed during the 2026-12-13 audit).
+# Fix: plain-identifier gate, warn + rc=1 on rejection.
+ab::queue::new tq_sec fifo
+ABQ_CANARY="/tmp/ab_queue_sec_canary.$$"
+rm -f "${ABQ_CANARY}"
+_t_false "to_array: hostile name rejected on empty queue" \
+  ab::queue::to_array tq_sec "x]; touch ${ABQ_CANARY}; true"
+_t_false "to_array: injection did not execute" "[[ -f ${ABQ_CANARY} ]]"
+_t_false "to_array: name with space rejected" ab::queue::to_array tq_sec "bad name"
+_t_false "to_array: empty name rejected" ab::queue::to_array tq_sec ""
+ab::queue::push tq_sec "a" "b"
+_t_false "to_array: hostile name rejected on items path" \
+  ab::queue::to_array tq_sec "pwned=\$(touch ${ABQ_CANARY}); fine"
+_t_false "to_array: injection did not execute on items path" "[[ -f ${ABQ_CANARY} ]]"
+# valid identifiers still work after the gate
+declare -a TQ_SEC_ARR=()
+ab::queue::to_array tq_sec TQ_SEC_ARR
+_t_eq "to_array: valid name still works (len)" "2" "${#TQ_SEC_ARR[@]}"
+ab::queue::destroy tq_sec
+rm -f "${ABQ_CANARY}"
+
 printf '\n  Passed: %d  Failed: %d\n\n' "${TESTS_PASSED}" "${TESTS_FAILED}"
 exit "$((TESTS_FAILED > 0 ? 1 : 0))"

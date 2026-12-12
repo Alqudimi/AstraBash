@@ -20,6 +20,11 @@ _t_fail() {
   printf '  \033[0;31m✖\033[0m %s\n  expected=%s got=%s\n' "$1" "${2:-?}" "${3:-?}"
 }
 _t_eq() { [[ "$2" == "$3" ]] && _t_ok "$1" || _t_fail "$1" "$2" "$3"; }
+_t_false() {
+  local n="$1"
+  shift
+  (! "$@" 2>/dev/null) && _t_ok "${n}" || _t_fail "${n}" "false" "true"
+}
 
 AB_BOOT_MODE="fast"
 AB_PLUGINS_ENABLED=0
@@ -88,6 +93,24 @@ ab::pipeline::new pl_run foo bar baz
 lines="$(ab::pipeline::run pl_run | wc -l | tr -d ' ')"
 _t_eq "run: 3 lines" "3" "${lines}"
 ab::pipeline::destroy pl_run
+
+printf '\n\033[1;33m── Security: to_array rejects non-identifier names (v2.3.6) ──\033[0m\n'
+# Regression: ARRAY_NAME was interpolated into eval "${arr_name}=()" and
+# handed to `read -ra` — a hostile name that parsed as shell code EXECUTED
+# arbitrary commands (injection confirmed during the 2026-12-13 audit).
+# Fix: plain-identifier gate, warn + rc=1 on rejection.
+ab::pipeline::new pl_sec a b c
+PLP_CANARY="/tmp/ab_pipeline_sec_canary.$$"
+rm -f "${PLP_CANARY}"
+ab::pipeline::to_array pl_sec PL_SEC_ARR
+_t_false "to_array: hostile name rejected" \
+  ab::pipeline::to_array pl_sec "y]; touch ${PLP_CANARY}; true"
+_t_false "to_array: injection did not execute" "[[ -f ${PLP_CANARY} ]]"
+_t_false "to_array: name with space rejected" ab::pipeline::to_array pl_sec "bad name"
+_t_eq "to_array: valid name still works (len)" "3" "${#PL_SEC_ARR[@]}"
+_t_eq "to_array: valid name still works ([0])" "a" "${PL_SEC_ARR[0]}"
+ab::pipeline::destroy pl_sec
+rm -f "${PLP_CANARY}"
 
 printf '\n  Passed: %d  Failed: %d\n\n' "${TESTS_PASSED}" "${TESTS_FAILED}"
 exit "$((TESTS_FAILED > 0 ? 1 : 0))"
