@@ -21,6 +21,20 @@ _AB_HTTP_USER_AGENT="AstraBash/${AB_VERSION:-2.0.0}"
 _AB_HTTP_FOLLOW_REDIRECTS=1
 _AB_HTTP_VERBOSE=0
 _AB_HTTP_LAST_STATUS=0
+# v2.3.7: the status is ALSO mirrored to a per-script file keyed by $$ ($$ is
+# invariant across subshells, so the file written inside a \$(...) capture is
+# readable by the parent shell). Without it, body="\$(ab::http::get URL)"
+# — the natural usage — loses the status entirely: the variable assignment
+# happens in the substitution subshell and dies with it.
+readonly _AB_HTTP_STATUS_DIR="${AB_CACHE_DIR:-/tmp/astrabash.cache}/http"
+_ab_http_status_file() {
+  printf '%s/.status.%s' "${_AB_HTTP_STATUS_DIR}" "${$}"
+}
+_ab_http_record_status() {
+  _AB_HTTP_LAST_STATUS="${1}"
+  mkdir -p "${_AB_HTTP_STATUS_DIR}" 2>/dev/null || true
+  printf '%s' "${1}" > "$(_ab_http_status_file)" 2>/dev/null || true
+}
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -46,7 +60,26 @@ ab::http::reset() {
   _AB_HTTP_VERBOSE=0
 }
 
-ab::http::status_code() { printf '%d' "${_AB_HTTP_LAST_STATUS}"; }
+ab::http::status_code() {
+  # The live variable is authoritative for direct (non-\$()) calls. After a
+  # body="\$(ab::http::get URL)" capture the caller's copy is still 0 — the
+  # assignment died with the substitution subshell — so fall back to the
+  # per-script status file.
+  if [[ "${_AB_HTTP_LAST_STATUS:-0}" != "0" ]]; then
+    printf '%d' "${_AB_HTTP_LAST_STATUS}"
+    return
+  fi
+  local st_file st
+  st_file="$(_ab_http_status_file)"
+  if [[ -s "${st_file}" ]]; then
+    st="$(cat "${st_file}" 2>/dev/null || printf '')"
+    if [[ "${st}" =~ ^[0-9]+$ ]]; then
+      printf '%d' "${st}"
+      return
+    fi
+  fi
+  printf '%d' "${_AB_HTTP_LAST_STATUS:-0}"
+}
 ab::http::response_headers() { printf '%s' "${_AB_HTTP_LAST_HEADERS:-}"; }
 
 # ---------------------------------------------------------------------------
@@ -76,6 +109,11 @@ _ab_http_do() {
       python3 | python)
         _ab_http_python "${method}" "${url}" "${data}" "${backend}"
         rc=$?
+        if [[ "${rc}" == "0" ]]; then
+          _ab_http_record_status "200"
+        else
+          _ab_http_record_status "000"
+        fi
         ;;
       *)
         ab::error::throw "${AB_ERR_UNSUPPORTED}" "Unsupported HTTP backend: ${backend}"
@@ -125,7 +163,7 @@ _ab_http_curl() {
   # No marker at all means curl never got a response (000 is the curl
   # convention for "no HTTP code").
   [[ -z "${status}" ]] && status="000"
-  _AB_HTTP_LAST_STATUS="${status}"
+  _ab_http_record_status "${status}"
   printf '%s' "${raw%%$'\n'__STATUS__*}"
   return "${_rc}"
 }
@@ -146,7 +184,7 @@ _ab_http_wget() {
   done
 
   wget "${args[@]}" "${url}" 2>/dev/null
-  _AB_HTTP_LAST_STATUS=$?
+  _ab_http_record_status "$?"
 }
 
 _ab_http_python() {
