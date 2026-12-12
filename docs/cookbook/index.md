@@ -4,6 +4,10 @@ Real-world, production-grade examples for common automation tasks.
 
 ---
 
+> **Arabic cookbook | كتاب الوصفات:** a complete Arabic-language cookbook with 26
+> fully-executed recipes lives in [كتاب الوصفات](ar.md) — every script verified
+> by running it before publishing.
+
 ## Recipes by Category
 
 - [File Processing](#file-processing)
