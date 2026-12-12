@@ -114,11 +114,20 @@ _ab_http_curl() {
   [[ -n "${data}" ]] && args+=(--data-raw "${data}")
 
   local raw
-  raw="$(curl "${args[@]}" "${url}" 2>/dev/null)"
+  # || _rc: curl fails on network/DNS/timeout errors — that rc MUST keep
+  # propagating (callers retry and throw on it), but a bare assignment
+  # aborts the user's whole script under set -e BEFORE the status
+  # bookkeeping and body output happen. Same pattern as cache::memoize.
+  local _rc=0
+  raw="$(curl "${args[@]}" "${url}" 2>/dev/null)" || _rc=$?
   local status="${raw##*__STATUS__}"
   status="${status%%__}"
+  # No marker at all means curl never got a response (000 is the curl
+  # convention for "no HTTP code").
+  [[ -z "${status}" ]] && status="000"
   _AB_HTTP_LAST_STATUS="${status}"
   printf '%s' "${raw%%$'\n'__STATUS__*}"
+  return "${_rc}"
 }
 
 _ab_http_wget() {
@@ -170,7 +179,10 @@ ab::http::patch() { _ab_http_do "PATCH" "$1" "${2:-}"; }
 ab::http::download() {
   local url="$1" dest="$2"
   local backend
-  backend="$(ab::capability::get "http" 2>/dev/null)"
+  # || printf '': capability::get returns 1 BY DESIGN when no backend exists
+  # — without the rescue the assignment aborts the user's script under
+  # set -e; an empty backend falls through to the case's * fallback.
+  backend="$(ab::capability::get "http" 2>/dev/null || printf '')"
   mkdir -p "$(dirname "${dest}")" 2>/dev/null
   case "${backend}" in
     curl) curl -fsSL --connect-timeout "${_AB_HTTP_TIMEOUT}" -o "${dest}" "${url}" ;;

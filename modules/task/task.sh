@@ -167,7 +167,9 @@ ab::task::wait() {
   # Fall back to pid file (task may have been created in a subshell via TID=$(run_async ...))
   if [[ -z "${pid}" ]]; then
     local pid_file="${_AB_TASK_TMPDIR}/${task_id}.pid"
-    [[ -f "${pid_file}" ]] && pid="$(cat "${pid_file}" 2>/dev/null)"
+    # || printf '': the file can vanish between -f and cat (concurrent task
+    # cleanup) — TOCTOU; an empty pid keeps the documented return 1 path.
+    [[ -f "${pid_file}" ]] && pid="$(cat "${pid_file}" 2>/dev/null || printf '')"
   fi
   [[ -z "${pid}" ]] && return 1
 
@@ -394,7 +396,8 @@ ab::task::status() {
   st="$(ab::compat::assoc_get _AB_TASK_STATUS "${task_id}" 2>/dev/null)"
   if [[ -z "${st}" ]]; then
     local status_file="${_AB_TASK_TMPDIR}/${task_id}.status"
-    [[ -f "${status_file}" ]] && st="$(cat "${status_file}" 2>/dev/null)"
+    # || printf '': TOCTOU with concurrent task cleanup (see wait)
+    [[ -f "${status_file}" ]] && st="$(cat "${status_file}" 2>/dev/null || printf '')"
   fi
   printf '%s' "${st:-}"
 }
@@ -405,7 +408,8 @@ ab::task::exit_code() {
   ec="$(ab::compat::assoc_get _AB_TASK_EXIT_CODE "${task_id}" 2>/dev/null)"
   if [[ -z "${ec}" ]]; then
     local rc_file="${_AB_TASK_TMPDIR}/${task_id}.rc"
-    [[ -f "${rc_file}" ]] && ec="$(cat "${rc_file}" 2>/dev/null)"
+    # || printf '': TOCTOU with concurrent task cleanup (see wait)
+    [[ -f "${rc_file}" ]] && ec="$(cat "${rc_file}" 2>/dev/null || printf '')"
   fi
   printf '%s' "${ec:-}"
 }
@@ -515,7 +519,15 @@ ab::task::reduce() {
   shift 2
   local item
   for item in "$@"; do
-    acc="$("${fn}" "${acc}" "${item}")"
+    # The callback may legitimately fail: its rc must propagate as reduce's
+    # rc WITHOUT aborting the caller's script under set -e, and the last
+    # accumulated value is still printed (same pattern as cache::memoize).
+    local _rc=0
+    acc="$("${fn}" "${acc}" "${item}")" || _rc=$?
+    if (( _rc != 0 )); then
+      printf '%s' "${acc}"
+      return "${_rc}"
+    fi
   done
   printf '%s' "${acc}"
 }
@@ -524,7 +536,21 @@ ab::task::throttle() {
   local rate_per_sec="$1" fn="$2"
   shift 2
   local delay
-  delay="$(awk "BEGIN { printf \"%.4f\", 1.0/${rate_per_sec} }")"
+  # awk divides by rate: a zero/empty/non-numeric rate would abort the
+  # caller's script under set -e. Degrade to delay=0 (no throttling) with a
+  # loud warning instead — throttling an invalid rate is a caller bug that
+  # must not kill the pipeline mid-flight. The charset guard ALSO blocks
+  # awk-program injection before the value is interpolated into the BEGIN
+  # block; the >0 check runs inside awk so fractional rates (0.5/s) work.
+  if [[ "${rate_per_sec}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    delay="$(awk "BEGIN { if (${rate_per_sec} > 0) printf \"%.4f\", 1.0/${rate_per_sec}; else exit 1 }" 2>/dev/null)" || delay="0"
+    if [[ "${delay}" == "0" ]]; then
+      printf '[task] WARN: throttle rate must be positive, got: %s — no throttling\n' "${rate_per_sec}" >&2
+    fi
+  else
+    printf '[task] WARN: throttle rate must be a positive number, got: %s — no throttling\n' "${rate_per_sec}" >&2
+    delay="0"
+  fi
   local item
   for item in "$@"; do
     "${fn}" "${item}"

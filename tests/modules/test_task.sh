@@ -165,6 +165,43 @@ _t_true "wait_all: B done" ab::task::is_done "${B}"
 _t_true "wait_all: C done" ab::task::is_done "${C}"
 
 # ---------------------------------------------------------------------------
+_t_hdr "Robustness: reduce propagates callback failure (v2.3.6)"
+# Regression: a failing callback used to abort the caller's whole script
+# under set -e before reduce could print the accumulator or return. Now the
+# rc propagates as reduce's rc and the last accumulator is still printed.
+
+_rb_combine() { # fails (rc=3) when the ITEM is "boom" (2nd callback call)
+  if [[ "${2}" == "boom" ]]; then printf '%s' "${1}-${2}"; return 3; fi
+  printf '%s' "${1}-${2}"
+}
+out="$(ab::task::reduce _rb_combine start a boom b)" && rb_rc=0 || rb_rc=$?
+_t_eq "reduce: rc propagated on callback failure" "3" "${rb_rc}"
+_t_eq "reduce: accumulator still printed" "start-a-boom" "${out}"
+_rb_sum() { printf '%d' "$(($1 + $2))"; }
+out="$(ab::task::reduce _rb_sum 0 1 2 3)" && rb_ok_rc=0 || rb_ok_rc=$?
+_t_eq "reduce: healthy run rc=0" "0" "${rb_ok_rc}"
+_t_eq "reduce: healthy sum" "6" "${out}"
+
+# ---------------------------------------------------------------------------
+_t_hdr "Robustness: throttle degrades on invalid rate (v2.3.6)"
+# Regression: awk "1.0/${rate}" aborted the caller's script under set -e
+# when the rate was 0, empty, or non-numeric. Now: warn on stderr,
+# delay=0, rc=0 — the pipeline keeps running.
+_tb_hit=0
+_tb_fn() { _tb_hit=$((_tb_hit + 1)); }
+ab::task::throttle 0 _tb_fn item1 item2 && th_rc0=0 || th_rc0=$?
+_t_eq "throttle: rate=0 rc=0 (no abort)" "0" "${th_rc0}"
+_t_eq "throttle: rate=0 items still processed" "2" "${_tb_hit}"
+ab::task::throttle abc _tb_fn item3 && th_rc1=0 || th_rc1=$?
+_t_eq "throttle: non-numeric rate rc=0 (no abort)" "0" "${th_rc1}"
+_t_eq "throttle: non-numeric rate items processed" "3" "${_tb_hit}"
+ab::task::throttle "" _tb_fn item4 && th_rc2=0 || th_rc2=$?
+_t_eq "throttle: empty rate rc=0 (no abort)" "0" "${th_rc2}"
+ab::task::throttle 0.5 _tb_fn item5 && th_rc3=0 || th_rc3=$?
+_t_eq "throttle: fractional rate works" "0" "${th_rc3}"
+_t_eq "throttle: fractional rate items processed (cumulative)" "5" "${_tb_hit}"
+
+# ---------------------------------------------------------------------------
 _t_hdr "Cleanup"
 
 ab::task::cleanup

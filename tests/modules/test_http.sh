@@ -164,6 +164,31 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+_t_hdr "Robustness: hard failure keeps contract without aborting (v2.3.6)"
+# Regression: _ab_http_curl did `raw="$(curl ...)"` bare — on network
+# errors (refused/DNS/timeout) the assignment aborted the caller's script
+# under set -e BEFORE the status bookkeeping. Now the rc propagates,
+# _AB_HTTP_LAST_STATUS is always set (curl's "000" convention when no
+# response arrived) and the body is still printed (empty here).
+
+# localhost port 9 (discard) is closed in CI → instant connection refused,
+# no network dependency.
+hb_url="http://127.0.0.1:9/"
+ab::http::get "${hb_url}" >/dev/null 2>&1 && hb_rc=0 || hb_rc=$?
+_t_false "get: hard failure returns nonzero" "[[ \"${hb_rc}\" -eq 0 ]]"
+_t_eq "get: LAST_STATUS set to 000 on no response" "000" "${_AB_HTTP_LAST_STATUS}"
+_t_ok "get: caller script still alive after hard failure"
+
+# download with NO backend at all: capability::get overridden to its
+# by-design "no backend" rc=1 — download must reach the * fallback (plain
+# get) instead of aborting on the bare assignment.
+_ab_no_backend() { return 1; }
+ab::http::download "${hb_url}file" /tmp/ab_http_dl_canary.$$ 2>/dev/null && dl_rc=0 || dl_rc=$?
+_t_false "download: no-backend path returns nonzero" "[[ \"${dl_rc}\" -eq 0 ]]"
+_t_false "download: fallback ran without aborting" "[[ -s /tmp/ab_http_dl_canary.$$ ]]"
+rm -f /tmp/ab_http_dl_canary.$$
+
+# ---------------------------------------------------------------------------
 _t_hdr "Module Registration"
 
 _t_true "http module is loaded" ab::registry::is_loaded "http"
