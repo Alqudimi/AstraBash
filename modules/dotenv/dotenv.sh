@@ -4,11 +4,13 @@
 # =============================================================================
 # Parses .env files (KEY=VALUE format) with:
 #   - Comment stripping (# lines)
-#   - Quoted value support (single/double)
-#   - Variable interpolation (${VAR} inside double-quoted values)
+#   - Quoted value support (single/double quotes are stripped)
+#   - \n and \t escapes inside double-quoted values
 #   - Export to current shell environment
 #   - Diff between two .env files
 #   - Template substitution using .env values
+#   - NO variable interpolation (values stay literal) — pipe through
+#     ab::env::interpolate afterwards if needed
 #
 # Quick start:
 #   ab::import dotenv
@@ -112,7 +114,13 @@ ab::dotenv::load() {
       value="${value%"${value##*[! ]}"}"
     fi
 
-    [[ -n "${key}" ]] && export "${key}=${value}"
+    if [[ -n "${key}" ]]; then
+      # Keys like SOME-KEY are invalid shell identifiers — export would
+      # fail and abort the caller under set -e. Warn and skip instead.
+      if ! export "${key}=${value}" 2>/dev/null; then
+        printf '[dotenv] WARN: cannot export invalid identifier: %s\n' "${key}" >&2
+      fi
+    fi
   done <"${file}"
 }
 
@@ -193,7 +201,20 @@ ab::dotenv::get() {
 ab::dotenv::set() {
   local file="$1" key="$2" value="$3"
 
-  [[ ! -f "${file}" ]] && touch "${file}"
+  # Fail fast and cleanly: the per-line tmp redirect below needs a
+  # writable directory — without this guard an unwritable dir aborted
+  # the caller under set -e at the redirection itself.
+  if [[ ! -w "$(dirname "${file}")" ]]; then
+    printf '[dotenv] ERROR: directory not writable: %s\n' "$(dirname "${file}")" >&2
+    return 1
+  fi
+
+  if [[ ! -f "${file}" ]]; then
+    if ! touch "${file}" 2>/dev/null; then
+      printf '[dotenv] ERROR: cannot create file: %s\n' "${file}" >&2
+      return 1
+    fi
+  fi
 
   # Per-process tmp name (BASHPID) prevents collisions when two subshells of
   # the same shell write to the same file concurrently.
@@ -218,7 +239,11 @@ ab::dotenv::set() {
     printf '%s=%s\n' "${key}" "${value}" >>"${tmp_file}"
   fi
 
-  mv "${tmp_file}" "${file}"
+  if ! mv "${tmp_file}" "${file}" 2>/dev/null; then
+    rm -f "${tmp_file}" 2>/dev/null
+    printf '[dotenv] ERROR: cannot write file: %s\n' "${file}" >&2
+    return 1
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -229,6 +254,12 @@ ab::dotenv::unset() {
   local file="$1" key="$2"
   [[ ! -f "${file}" ]] && return 0
 
+  # Same writable-directory guard as set().
+  if [[ ! -w "$(dirname "${file}")" ]]; then
+    printf '[dotenv] ERROR: directory not writable: %s\n' "$(dirname "${file}")" >&2
+    return 1
+  fi
+
   local tmp_file="${file}.ab_tmp.${BASHPID:-${$}}"
   while IFS= read -r line || [[ -n "${line}" ]]; do
     local lkey="${line%%=*}"
@@ -238,7 +269,11 @@ ab::dotenv::unset() {
     [[ "${lkey}" == "${key}" && "${line}" == *=* ]] && continue
     printf '%s\n' "${line}"
   done <"${file}" >"${tmp_file}"
-  mv "${tmp_file}" "${file}"
+  if ! mv "${tmp_file}" "${file}" 2>/dev/null; then
+    rm -f "${tmp_file}" 2>/dev/null
+    printf '[dotenv] ERROR: cannot write file: %s\n' "${file}" >&2
+    return 1
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -330,7 +365,10 @@ ab::dotenv::validate() {
 
   for key in "$@"; do
     local val
-    val="$(ab::dotenv::get "${file}" "${key}" 2>/dev/null)"
+    # get() returns 1 for a missing key (validate's core scenario!) —
+    # without the rescue the assignment aborted the caller under set -e
+    # instead of reporting the missing key.
+    val="$(ab::dotenv::get "${file}" "${key}" 2>/dev/null || printf '')"
     if [[ -z "${val}" ]]; then
       printf '[dotenv] ERROR: required key missing or empty: %s\n' "${key}" >&2
       errors=$((errors + 1))
@@ -347,6 +385,15 @@ ab::dotenv::validate() {
 ab::dotenv::diff() {
   local file_a="$1" file_b="$2"
 
+  if [[ ! -f "${file_a}" ]]; then
+    printf '[dotenv] ERROR: file not found: %s\n' "${file_a}" >&2
+    return 1
+  fi
+  if [[ ! -f "${file_b}" ]]; then
+    printf '[dotenv] ERROR: file not found: %s\n' "${file_b}" >&2
+    return 1
+  fi
+
   printf '\n\033[1;36m── .env diff: %s ↔ %s ──\033[0m\n' "${file_a}" "${file_b}"
 
   # Collect all keys from both files
@@ -361,7 +408,7 @@ ab::dotenv::diff() {
     key="${line%%=*}"
     key="${key%"${key##*[! ]}"}"
     key="${key#"${key%%[! ]*}"}"
-    [[ -n "${key}" ]] && keys_a["${key}"]="$(ab::dotenv::get "${file_a}" "${key}" 2>/dev/null)"
+    [[ -n "${key}" ]] && keys_a["${key}"]="$(ab::dotenv::get "${file_a}" "${key}" 2>/dev/null || printf '')"
   done <"${file_a}" 2>/dev/null
 
   while IFS= read -r line || [[ -n "${line}" ]]; do
@@ -372,7 +419,7 @@ ab::dotenv::diff() {
     key="${line%%=*}"
     key="${key%"${key##*[! ]}"}"
     key="${key#"${key%%[! ]*}"}"
-    [[ -n "${key}" ]] && keys_b["${key}"]="$(ab::dotenv::get "${file_b}" "${key}" 2>/dev/null)"
+    [[ -n "${key}" ]] && keys_b["${key}"]="$(ab::dotenv::get "${file_b}" "${key}" 2>/dev/null || printf '')"
   done <"${file_b}" 2>/dev/null
 
   local found_diff=0

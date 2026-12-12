@@ -108,7 +108,9 @@ ab::env::require() {
 ab::env::unset() {
   local var_name
   for var_name in "$@"; do
-    unset "${var_name}" 2>/dev/null
+    # || true: unset fails on readonly vars — skip them instead of
+    # aborting the caller under set -e.
+    unset "${var_name}" 2>/dev/null || true
   done
 }
 
@@ -226,12 +228,21 @@ ab::env::expand() {
 # ---------------------------------------------------------------------------
 ab::env::defaults() {
   local arg
+  local _ident_re='^[A-Za-z_][A-Za-z0-9_]*$'
   for arg in "$@"; do
     if [[ "${arg}" == *=* ]]; then
       # KEY=VALUE pair
       local key="${arg%%=*}" val="${arg#*=}"
+      # Guard BEFORE the indirect ${!key:-}: an invalid name like
+      # MY-KEY makes bash fail with "bad substitution" (fatal under
+      # set -e) — warn and skip instead.
+      if [[ ! "${key}" =~ ${_ident_re} ]]; then
+        printf '[env] WARN: skipping invalid identifier: %s\n' "${key}" >&2
+        continue
+      fi
       if [[ -z "${!key:-}" ]]; then
-        export "${key}=${val}"
+        export "${key}=${val}" 2>/dev/null ||
+          printf '[env] WARN: cannot set invalid identifier: %s\n' "${key}" >&2
       fi
     elif [[ -f "${arg}" ]]; then
       # Load from file, apply only missing vars
@@ -244,8 +255,13 @@ ab::env::defaults() {
           local k="${line%%=*}" v="${line#*=}"
           v="${v#\"}" v="${v%\"}"
           v="${v#\'}"  v="${v%\'}"
+          if [[ ! "${k}" =~ ${_ident_re} ]]; then
+            printf '[env] WARN: skipping invalid identifier: %s\n' "${k}" >&2
+            continue
+          fi
           if [[ -z "${!k:-}" ]]; then
-            export "${k}=${v}"
+            export "${k}=${v}" 2>/dev/null ||
+              printf '[env] WARN: cannot set invalid identifier: %s\n' "${k}" >&2
           fi
         fi
       done < "${arg}"
@@ -297,7 +313,9 @@ ab::env::restore() {
     name="${line%%=*}"
     [[ "${name}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
     if [[ ! -v "snap_map[${name}]" ]]; then
-      unset "${name}" 2>/dev/null
+      # || true: the var may be readonly since the snapshot (same guard
+      # style as the restore loop below).
+      unset "${name}" 2>/dev/null || true
     fi
   done < <(env)
 
@@ -435,6 +453,12 @@ ab::env::from_file() {
     [[ "${line}" != *=* ]] && continue
 
     local key="${line%%=*}" val="${line#*=}"
+    # Invalid identifiers (dashes etc.) break ${!key:-} with
+    # "bad substitution" and break export — skip with a warning.
+    if [[ ! "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      printf '[env] WARN: skipping invalid identifier: %s\n' "${key}" >&2
+      continue
+    fi
     # Strip surrounding quotes
     if [[ "${val}" == '"'*'"' ]]; then
       val="${val:1:${#val}-2}"
@@ -445,9 +469,12 @@ ab::env::from_file() {
     # Apply only if allowed
     if [[ "${overwrite}" == "1" || -z "${!key:-}" ]]; then
       if [[ "${do_export}" == "1" ]]; then
-        export "${key}=${val}"
+        export "${key}=${val}" 2>/dev/null ||
+          printf '[env] WARN: cannot export invalid identifier: %s\n' "${key}" >&2
       else
-        printf -v "${key}" '%s' "${val}" 2>/dev/null || export "${key}=${val}"
+        printf -v "${key}" '%s' "${val}" 2>/dev/null ||
+          export "${key}=${val}" 2>/dev/null ||
+          printf '[env] WARN: cannot set variable: %s\n' "${key}" >&2
       fi
     fi
   done < "${file}"
