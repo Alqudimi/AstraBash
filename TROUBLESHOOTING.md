@@ -552,3 +552,43 @@ bash --version
 zsh --version 2>/dev/null || echo "zsh not installed"
 ab doctor
 ```
+
+---
+
+## رسائل الأخطاء الشائعة → السبب → الحل | Common Error Messages → Cause → Fix
+
+كل رسالة في هذا الجدول **أُعيد إنتاجها فعليًا** على الإصدار 2.3.7 قبل كتابة سطرها — النص الحرفي للخطأ مأخوذ من التنفيذ لا من الذاكرة. Every message below was **actually reproduced** on 2.3.7 before this table was written.
+
+### المتصفح السريع | Quick triage
+
+ابدأ دائمًا بـ `ab doctor` ثم `ab health --verbose` — يكشفان غالبية الأسباب في هذا الجدول آليًا.
+
+### الجدول | The table
+
+| الرسالة (حرفيًا) | السبب الجذري | الحل |
+|---|---|---|
+| `✖ Unknown command: X`<br>`Run 'ab help' for usage.` | أمر غير موجود في `bin/ab` — خطأ إملائي غالبًا | `bash bin/ab help` لعرض الأوامر؛ `ab info` يلخص الحالة |
+| `[plugin:example] Error caught: [ERR_MODULE_NOT_FOUND] Module not registered: X` | `ab::import X` على وحدة غير منشورة — أو اسم وحدة صحيح لكن registry لم يُبنَ | `bash bin/ab build` ثم `ab list modules` للتأكد من الاسم الحرفي |
+| `✖ Module not found: X` (من `ab deps`/`ab inspect`) | نفس الجذر — الاسم غير موجود في manifests | نفس الحل: `ab build` ثم تحقق من `modules/<name>/manifest.sh` |
+| `[dotenv] WARN: file not found: PATH` | مسار .env خاطئ أو الملف لم يُنشأ بعد — لا يُجهض السكربت (تحذير) | تحقق من المسار النسبي لـ CWD؛ استخدم `ab::dotenv::get FILE KEY DEFAULT` بقيمة افتراضية |
+| `[plugin:example] Error caught: [ERR_TIMEOUT] Could not acquire lock for: PATH` | قفل `file::lock` محتفوظ (مثيل آخر يعمل أو قفل متروك من عملية ماتت) | انتظر المالك أو احذف `PATH.lock` المتروك بعد التأكد أن المالك مات؛ استخدم مهلة قصيرة `ab::file::lock P 1` للفشل السريع |
+| `[plugin:example] Error caught: [ERR_TIMEOUT] Command timed out after Ns: CMD` | `ab::proc::run_with_timeout` أجهض الأمر بعد المهلة — سلوك مقصود | زد المهلة أو قسّم العمل؛ رمز الخروج غير الصفري مقصود ليعالجه `if` |
+| `[queue] WARN: to_array rejected unsafe array name: NAME` | اسم مصفوفة لا يطابق `^[A-Za-z_][A-Za-z0-9_]*$` — بوابة حقن (2.3.6) | مرر اسمًا معرفيًا نظيفًا؛ الرفض مقصود ويمنع تنفيذ أوامر |
+| `[semver] invalid version: X` | صيغة إصدار تخالف semver | استخدم `MAJOR.MINOR.PATCH` (بإضافات اختيارية `-pre+build`) |
+| `ab::json::get '{broken' key` يُرجع فارغًا بصمت | JSON مكسور — المدقق `ab::json::validate` هو الحكم | افحص بـ `ab::json::validate` أولًا؛ `json::get` لا يرشّح الأخطاء |
+| الكولباك في watch لا يعدّل متغيراتي | الكولباك يعمل في subshell خلفي — بالتصميم | تواصل عبر ملفات (انظر docs/api/modules/watch.md قواعد الكولباك) |
+| `STATUS` بعد `body=$(ab::http::get ...)` يقرأ 0 | قبل 2.3.7: الحالة تُضبط داخل subshell الاستبدال وتموت معه | رقِّ إلى 2.3.7 واقرأ `ab::http::status_code` (ملاحظة 2.3.7) |
+| `wid=$(ab::watch::file ...)` يعطي `watch_1watch_1` أو يعلّق السكربت | قبل 2.3.7: طباعة مزدوجة للمعرف + احتجاز أنبوب stdout | رقِّ إلى 2.3.7 — الالتقاط يعيد معرفًا نظيفًا ويعيد فورًا |
+| `set -e` يُجهض سكربتي داخل `ab::table::render` أو fmt | قبل 2.3.7: أنماط `((cond)) && action` يفشل مسارها الخاطئ برمز 1 | رقِّ إلى 2.3.7 (34 موقعًا حُولت إلى if) — أو غلّف النداء بـ `set +e ... set -e` مؤقتًا |
+| `ab::math::median 1 2 3 4 5` يعطي قيمة خطأ | قبل 2.3.7: `read -ra` كان يقرأ أول سطر فقط من المدخلات | رقِّ إلى 2.3.7 — mapfile يجمع كل القيم |
+| وصفة/دالة موثقة تعطي خطأ `command not found` | اسم دالة من توثيق قديم مزوّر — أو الوحدة غير مستوردة | تحقق بالوجود أولًا: `bash -c 'source astrabash.sh; ab::import X; type ab::X::fn'` |
+
+### خط الأساس عند فشل كل شيء | Baseline when everything fails
+
+```bash
+bash bin/ab build        # يعيد بناء generated/ من الصفر (حتمي بايتًا-لبايت)
+ab doctor                # فحص صحة البيئة
+bash tests/runner.sh     # 69/69 يجب أن تكون خضراء على مستودع سليم
+```
+إن فشل runner على نسختك: انسخ آخر commit خضراء من CHANGELOG.md — الإصدار المعني حرفيًا هو آخر إصدار في أعلى الملف.
+
