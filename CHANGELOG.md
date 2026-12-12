@@ -6,6 +6,69 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.8] — 2026-12-13
+
+### Security
+- **Arbitrary code execution via `ab::json::set` / `delete` / `array_push` / `merge` on the
+  python backend (critical).** The python runners interpolated caller data straight into
+  python source (`d['${key}']='${value}'`, `json.loads('''${json1}''')`), so a VALUE like
+  `x'; import os; os.system('touch canary'); 'y` — e.g. an environment variable flowing
+  through `ab::json::from_env` — executed arbitrary code while still returning valid
+  output (verified with a canary file during the 2026-12-13 audit). All mutation runners
+  (`_ab_json_run_set_python`, `_ab_json_run_delete_python`, `_ab_json_run_push_python`,
+  `_ab_json_run_merge_python`) now pass data exclusively through `sys.argv` — nothing is
+  interpolated into the interpreter source. Adversarial keys/values round-trip verbatim.
+- **Arbitrary code execution via `ab::json::get` keys on the python and node backends.**
+  Keys were inlined as `data['${part}']` / `d['${part}']`. New argv-based path runners
+  (`_ab_json_run_python_path`, `_ab_json_run_node_path`) iterate the path parts inside
+  the interpreter; the `[N]` numeric-index form keeps its exact pre-fix semantics.
+  `ab::json::query` remains BY DESIGN an arbitrary-expression interface (documented
+  contract, same class as jq filters) — updated `docs/security/audit-log.md`.
+- **`ab::dotenv::load` aborted under `set -e` on .env keys that are invalid shell
+  identifiers** (e.g. `SOME-KEY`) — `export` failed and killed the caller. Such keys are
+  now warned and skipped; valid keys still export. Same guard added to
+  `ab::json::to_env` and `ab::env::defaults` / `ab::env::from_file`.
+
+### Fixed
+- **`ab::dotenv::validate` aborted under `set -e` in its core scenario.** The unguarded
+  `val="$(ab::dotenv::get ...)"` returned 1 exactly when a required key was missing —
+  the case validate() exists to report — killing the caller before any error message.
+  The substitution is rescued; validate() now reports missing keys and returns 1.
+- **`ab::env::defaults` aborted with "bad substitution" on invalid keys.** The indirect
+  `${!key:-}` expansion rejects names like `MY-KEY` fatally under `set -e`. Keys are
+  validated against `^[A-Za-z_][A-Za-z0-9_]*$` before any indirect use (both the
+  KEY=VALUE pair path and the file path); invalid entries warn+skip, valid ones apply.
+- **`ab::env::unset` / `ab::env::restore` aborted on readonly variables.** `unset` fails
+  on readonly vars — both loops now skip them (`|| true`), matching the existing guard
+  style of the restore loop.
+- **`ab::dotenv::set` / `ab::dotenv::unset` aborted under `set -e` on unwritable target
+  directories** — at the touch, the per-line tmp redirect, or the final mv. Both now
+  fail fast with a clear error and rc=1, clean up the tmp file, and never abort.
+- **`ab::dotenv::diff` aborted on missing input files** (redirection failure of the
+  while loop). Missing files now produce a clear rc=1 error like the other functions.
+- **Task-id counter race under the documented parallel pattern.** `ab::task::run_async … &`
+  mints ids from several subshells of the same shell; the read-increment-write cycle on
+  the counter file could interleave and mint duplicate ids. The cycle is now guarded by
+  an atomic mkdir lock (bounded 25×10 ms wait; a dead holder degrades to the old
+  unlocked behavior instead of hanging; the shell EXIT trap removes the lock with the
+  tmpdir). Verified: 10 concurrent spawns → 10 unique ids, counter == 10.
+- **store L2 reads could abort the caller under `set -e` (TOCTOU class).** In
+  `ab::store::get`, `keys`, `ttl_get`, `evict_expired`, and the iteration helpers
+  `values`/`dump`/`export`, the `head`/`tail` expiry-value reads failed unguarded when
+  the L2 file vanished or became unreadable between the existence check and the read
+  (concurrent eviction). All reads are rescued: degraded "no expiry"/"" instead of an
+  aborted user script. Reproduced deterministically by mocking `head` to fail.
+
+### Tests
+- 29 new assertions across the affected suites, all reproducing the fixed aborts
+  deterministically under real `set -euo pipefail` subshells (head-mock harness for the
+  store TOCTOU class; forced-python-backend canary harness for the json injection
+  class): test_store +7 (38), test_json +15 (36), test_env +5 (63), test_dotenv +5
+  (22), test_task +7 (40, incl. the 10-way parallel id-uniqueness regression).
+  Stability: test_task 3 consecutive runs, zero flakiness.
+
+---
+
 ## [2.3.7] — 2026-12-13
 
 ### Fixed

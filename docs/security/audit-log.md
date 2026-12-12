@@ -159,6 +159,59 @@ the calling script itself:
   now guarded), and three `[[ -f ]] && var=$(cat ...)` TOCTOU races with
   concurrent task cleanup. All degrade to their documented contracts.
 
+## FIXED (follow-up round, 2026-12-13 — Audit 3, scope: `store/dotenv/json/env` set -e batch + interpreter-source injection)
+
+Scope: the second `modules/` batch of the set -e command-substitution audit
+(store, dotenv, json, env — suggested by the 2026-12-13 00:00 run) plus a
+full re-review of the json backend runners.
+
+- **Interpreter-source injection in `modules/json` — critical, CONFIRMED
+  EMPIRICALLY.** The python/node backend runners interpolated caller data
+  directly into interpreter source: `ab::json::set` built
+  `d['${key}']='${value}'`, `delete` built `d.pop('${key}', None)`,
+  `array_push` built `d.append('${value}')`, `merge` fed
+  `json.loads('''${json1}''')`, and `get` built the path as
+  `data['${part}']` / `d['${part}']`. During this audit a canary test
+  executed the hostile VALUE `x'; import os; os.system('touch canary'); 'y`
+  through the real `ab::json::set` python branch and the canary file
+  appeared while the function still returned valid output. The realistic
+  untrusted flow: `ab::json::from_env` feeds arbitrary environment-variable
+  values into `ab::json::set`. **Fix:** data now travels exclusively through
+  argv (`sys.argv[1]` / `process.argv`) — `_ab_json_run_set_python`,
+  `_ab_json_run_delete_python`, `_ab_json_run_push_python`,
+  `_ab_json_run_merge_python`, `_ab_json_run_python_path`,
+  `_ab_json_run_node_path`. Adversarial keys/values round-trip verbatim.
+  Canary-proofed regressions in `tests/modules/test_json.sh` (15 new
+  assertions).
+- **BY DESIGN (documented): `ab::json::query` still takes an arbitrary
+  expression** (`result = (${expr})` / `const r = ${expr};`). This is the
+  module's contract — an arbitrary query interface, the same trust domain
+  as a jq filter typed by the caller. Callers must not pass untrusted
+  strings to `query` (unlike `get`/`set`/`delete`/`push`/`merge`, which
+  now neutralize untrusted data).
+- **Residual (low): jq-filter string interpolation.** `get`/`set`/`delete`
+  on the jq backend build `.${key}` filters; jq is a declarative query
+  language with no side effects, so this is a crash/alteration surface, not
+  code execution. Valid keys are unaffected; hostile keys fail cleanly with
+  rc=1. Callers with untrusted keys should pre-validate or use the
+  argv-hardened python path.
+- **set -e batch for `store/dotenv/json/env` (34 raw sites scanned → 8 real
+  fixes + 3 export/unset guards):** store L2 `head`/`tail` reads
+  (TOCTOU against concurrent eviction — get/keys/values/dump/ttl_get/
+  evict_expired/export all rescued), `dotenv::validate` (aborted in its
+  core scenario — a missing required key), `dotenv::load` invalid
+  identifiers (export failure), `dotenv::set`/`unset` unwritable
+  directories (touch/redirect/mv — now fail fast rc=1), `dotenv::diff`
+  missing files, `json::has`/`type`/`from_env` producer failures,
+  `env::unset`/`env::restore` readonly vars, `env::defaults`/`from_file`
+  bad-substitution on invalid keys. Reproduced deterministically via a
+  head-mock harness and real `set -euo pipefail` subshells.
+- **`modules/task` counter lock (BACKLOG item):** the id counter's
+  read-increment-write cycle is now guarded by an atomic `mkdir` lock for
+  the documented `ab::task::run_async … &` pattern (bounded 25×10 ms wait,
+  dead-holder degradation, EXIT-trap cleanup). 10 concurrent spawns →
+  10 unique ids (regression test).
+
 ## Recommendations (next runs)
 
 1. Migrate the remaining array-name evals (`arr`, `schema`, `ui`, `queue`) to
