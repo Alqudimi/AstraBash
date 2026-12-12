@@ -268,60 +268,120 @@ ab::template::render() {
     result="${result//${partial_full}/${partial_content}}"
   done
 
-  # Process conditionals: {{#if VAR}}...{{/if}}
+  # ---------------------------------------------------------------------------
+  # Block tags: {{#if VAR}}...{{else}}...{{/if}}, {{#unless VAR}}...{{/unless}}
+  # and {{#each ARRAY_VAR}}...{{/each}} (loops were documented in the module
+  # header since day one but never implemented — implemented in 2.3.7).
+  # All tag surgery uses QUOTED literal patterns via the T_* variables — the
+  # previous implementation used unquoted \{\{ glob escapes that mis-matched
+  # and mangled conditional output (confirmed: {{#if X}}YES{{else}}NO{{/if}}
+  # rendered as "if}}/YES/if}}").
+  # ---------------------------------------------------------------------------
+  local T_IF_OPEN='{{#if ' T_UNLESS_OPEN='{{#unless ' T_EACH_OPEN='{{#each '
+  local T_ELSE='{{else}}' T_END_IF='{{/if}}' T_END_UNLESS='{{/unless}}'
+  local T_END_EACH='{{/each}}' T_DOT='{{.}}'
   local safety=0
-  while [[ "${result}" =~ \{\{#if[[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*\}\} ]] && ((safety < 50)); do
+
+  # {{#if VAR}}...{{else}}...{{/if}}
+  while [[ "${result}" == *"${T_IF_OPEN}"* ]] && (( safety < 50 )); do
     safety=$((safety + 1))
-    local cond_var="${BASH_REMATCH[1]}"
-    local full_match="${BASH_REMATCH[0]}"
-    local after_open="${result#*${full_match}}"
-    local if_body="${after_open%%\{\{/if\}\}*}"
-    local after_close="${after_open#*\{\{/if\}\}}"
-    # Handle {{else}}
-    local true_body="${if_body%%\{\{else\}\}*}"
+    local cond_var="${result#*"${T_IF_OPEN}"}"
+    cond_var="${cond_var%%"}}"*}"
+    local if_prefix="${T_IF_OPEN}${cond_var}}}"
+    if [[ "${result}" != *"${if_prefix}"* ]]; then
+      break
+    fi
+    local if_rest="${result#*"${if_prefix}"}"
+    if [[ "${if_rest}" != *"${T_END_IF}"* ]]; then
+      break   # unclosed block — leave untouched
+    fi
+    local if_body="${if_rest%%"${T_END_IF}"*}"
+    local if_after="${if_rest#*"${T_END_IF}"}"
+
+    local true_body="${if_body%%"${T_ELSE}"*}"
     local false_body=""
-    [[ "${if_body}" == *"{{else}}"* ]] && false_body="${if_body#*\{\{else\}\}}"
+    if [[ "${if_body}" == *"${T_ELSE}"* ]]; then
+      false_body="${if_body#*"${T_ELSE}"}"
+    fi
 
     local var_val=""
     ab::compat::assoc_has _AB_TPL_VARS "${cond_var}" &&
       var_val="$(ab::compat::assoc_get _AB_TPL_VARS "${cond_var}")"
-    [[ -z "${var_val}" ]] && var_val="${!cond_var:-}"
+    if [[ -z "${var_val}" ]]; then
+      var_val="${!cond_var:-}"
+    fi
 
     local replacement=""
     if [[ -n "${var_val}" && "${var_val}" != "0" && "${var_val}" != "false" ]]; then
       replacement="$(ab::template::render "${true_body}")"
     else
-      [[ -n "${false_body}" ]] && replacement="$(ab::template::render "${false_body}")"
+      if [[ -n "${false_body}" ]]; then
+        replacement="$(ab::template::render "${false_body}")"
+      fi
     fi
-    result="${result/${full_match}${if_body}\{\{/if\}\}/${replacement}}"
-    # Fallback: simple string replace
-    local before_part="${result%%${full_match}*}"
-    [[ "${result}" == *"${full_match}"* ]] &&
-      result="${before_part}${replacement}${after_close}" || true
+    result="${result%%"${if_prefix}"*}${replacement}${if_after}"
   done
 
-  # Process {{#unless VAR}}...{{/unless}}
-  safety=0
-  while [[ "${result}" =~ \{\{#unless[[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*\}\} ]] && ((safety < 50)); do
+  # {{#unless VAR}}...{{/unless}}
+  while [[ "${result}" == *"${T_UNLESS_OPEN}"* ]] && (( safety < 80 )); do
     safety=$((safety + 1))
-    local cond_var="${BASH_REMATCH[1]}"
-    local full_match="${BASH_REMATCH[0]}"
-    local after_open="${result#*${full_match}}"
-    local unless_body="${after_open%%\{\{/unless\}\}*}"
-    local after_close="${after_open#*\{\{/unless\}\}}"
+    local unless_var="${result#*"${T_UNLESS_OPEN}"}"
+    unless_var="${unless_var%%"}}"*}"
+    local unless_prefix="${T_UNLESS_OPEN}${unless_var}}}"
+    if [[ "${result}" != *"${unless_prefix}"* ]]; then
+      break
+    fi
+    local unless_rest="${result#*"${unless_prefix}"}"
+    if [[ "${unless_rest}" != *"${T_END_UNLESS}"* ]]; then
+      break
+    fi
+    local unless_body="${unless_rest%%"${T_END_UNLESS}"*}"
+    local unless_after="${unless_rest#*"${T_END_UNLESS}"}"
 
-    local var_val=""
-    ab::compat::assoc_has _AB_TPL_VARS "${cond_var}" &&
-      var_val="$(ab::compat::assoc_get _AB_TPL_VARS "${cond_var}")"
-    [[ -z "${var_val}" ]] && var_val="${!cond_var:-}"
-
-    local replacement=""
-    if [[ -z "${var_val}" || "${var_val}" == "0" || "${var_val}" == "false" ]]; then
-      replacement="$(ab::template::render "${unless_body}")"
+    local u_val=""
+    ab::compat::assoc_has _AB_TPL_VARS "${unless_var}" &&
+      u_val="$(ab::compat::assoc_get _AB_TPL_VARS "${unless_var}")"
+    if [[ -z "${u_val}" ]]; then
+      u_val="${!unless_var:-}"
     fi
 
-    local before_part="${result%%${full_match}*}"
-    result="${before_part}${replacement}${after_close}"
+    local u_replacement=""
+    if [[ -z "${u_val}" || "${u_val}" == "0" || "${u_val}" == "false" ]]; then
+      u_replacement="$(ab::template::render "${unless_body}")"
+    fi
+    result="${result%%"${unless_prefix}"*}${u_replacement}${unless_after}"
+  done
+
+  # {{#each ARRAY_VAR}}...{{/each}} — the body may reference the current item
+  # as {{.}} and is recursively rendered so nested vars/filters keep working.
+  # The array name is gated to ^[A-Za-z_][A-Za-z0-9_]*$ before the gated eval
+  # read (same contract as arr::chunk) — a hostile name cannot inject.
+  while [[ "${result}" == *"${T_EACH_OPEN}"* ]] && (( safety < 120 )); do
+    safety=$((safety + 1))
+    local each_var="${result#*"${T_EACH_OPEN}"}"
+    each_var="${each_var%%"}}"*}"
+    local each_prefix="${T_EACH_OPEN}${each_var}}}"
+    if [[ "${result}" != *"${each_prefix}"* ]]; then
+      break
+    fi
+    local each_rest="${result#*"${each_prefix}"}"
+    if [[ "${each_rest}" != *"${T_END_EACH}"* ]]; then
+      break
+    fi
+    local each_body="${each_rest%%"${T_END_EACH}"*}"
+    local each_after="${each_rest#*"${T_END_EACH}"}"
+
+    local each_out=""
+    if [[ "${each_var}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      local -a each_items=()
+      eval "each_items=(\${${each_var}[@]:-})"
+      local each_item each_rendered
+      for each_item in ${each_items[@]+"${each_items[@]}"}; do
+        each_rendered="${each_body/${T_DOT}/${each_item}}"
+        each_out+="$(ab::template::render "${each_rendered}")"
+      done
+    fi
+    result="${result%%"${each_prefix}"*}${each_out}${each_after}"
   done
 
   # Process variable substitutions: {{ VAR }} or {{VAR}} or {{VAR|filter}}
