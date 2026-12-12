@@ -209,6 +209,55 @@ _ls_pre="$(ab::env::list_prefix _AB_LS_)"
   _t_fail "list_prefix: no cross-leak" "no prefix in keys" "prefix found"
 
 # ---------------------------------------------------------------------------
+_t_hdr "set -e robustness: invalid identifiers and readonly vars (2.3.8)"
+
+# Snippets run in a REAL set -euo pipefail shell: PASS = exit 0.
+# Pre-fix: ${!key:-} on an invalid name aborted with "bad substitution";
+# export/unset on invalid/readonly names failed unguarded.
+_ab_env_sete() { # _ab_env_sete BODY — exit 0 = survived
+  AB_ROOT_DIR="${AB_ROOT_DIR}" AB_BOOT_MODE=fast AB_PLUGINS_ENABLED=0 \
+    bash -c '
+set -euo pipefail
+source "${AB_ROOT_DIR}/astrabash.sh" 2>/dev/null
+ab::import env 2>/dev/null
+'"$1"'
+exit 0
+' >/dev/null 2>&1
+}
+
+_env_rc="$( _ab_env_sete '
+readonly ROVAR=1
+ab::env::unset ROVAR NORMAL_VAR
+unset ROVAR 2>/dev/null || true'; echo $? )"
+[[ "${_env_rc}" == "0" ]] && _t_ok "unset: readonly var skipped, caller survives" || _t_fail "unset: readonly var aborted" "exit 0" "rc=${_env_rc}"
+
+_env_rc="$( _ab_env_sete '
+ab::env::snapshot
+readonly NEWRO=1
+export NEWRO
+ab::env::restore || true'; echo $? )"
+[[ "${_env_rc}" == "0" ]] && _t_ok "restore: readonly var added since snapshot does not abort" || _t_fail "restore: readonly var aborted" "exit 0" "rc=${_env_rc}"
+
+_env_rc="$( _ab_env_sete '
+ab::env::defaults BAD-KEY=x GOODKEY=y || true
+[[ -n "${GOODKEY:-}" ]] || exit 3'; echo $? )"
+[[ "${_env_rc}" == "0" ]] && _t_ok "defaults: invalid pair warned+skipped, valid pair set" || _t_fail "defaults: invalid pair aborted" "exit 0" "rc=${_env_rc}"
+
+_env_rc="$( _ab_env_sete '
+printf "BAD-KEY=fv\nFILEGOOD=fv2\n" > /tmp/env_sete_a.env
+ab::env::defaults /tmp/env_sete_a.env || true
+[[ -n "${FILEGOOD:-}" ]] || exit 3
+rm -f /tmp/env_sete_a.env'; echo $? )"
+[[ "${_env_rc}" == "0" ]] && _t_ok "defaults: file path with invalid key skips it, valid key set" || _t_fail "defaults: file invalid key aborted" "exit 0" "rc=${_env_rc}"
+
+_env_rc="$( _ab_env_sete '
+printf "BAD-KEY=1\nFFGOOD=2\n" > /tmp/env_sete_b.env
+ab::env::from_file /tmp/env_sete_b.env || true
+[[ -n "${FFGOOD:-}" ]] || exit 3
+rm -f /tmp/env_sete_b.env'; echo $? )"
+[[ "${_env_rc}" == "0" ]] && _t_ok "from_file: invalid identifier warned+skipped, valid set" || _t_fail "from_file: invalid identifier aborted" "exit 0" "rc=${_env_rc}"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

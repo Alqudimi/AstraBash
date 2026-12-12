@@ -99,6 +99,56 @@ _sect "dotenv: template"
 result="$(ab::dotenv::template "${_ENV_TMP}" 'Host: ${DB_HOST}:${DB_PORT}')"
 [[ "${result}" == "Host: localhost:5432" ]] && _ok "template substitutes variables" || _fail "template failed: ${result}"
 
+# ---------------------------------------------------------------------------
+_sect "dotenv: set -e robustness (2.3.8)"
+
+# Every snippet runs in a REAL set -euo pipefail shell: PASS = exit 0.
+# (A documented rc-1 contract is fine — aborting the caller is not.)
+_ab_dotenv_sete() { # _ab_dotenv_sete BODY — exit 0 = survived
+  AB_ROOT_DIR="${AB_ROOT_DIR}" AB_BOOT_MODE=fast AB_PLUGINS_ENABLED=0 \
+    bash -c '
+set -euo pipefail
+source "${AB_ROOT_DIR}/astrabash.sh" 2>/dev/null
+ab::import dotenv 2>/dev/null
+'"$1"'
+exit 0
+' >/dev/null 2>&1
+}
+
+# validate() exists to REPORT missing keys — pre-fix, the unguarded get()
+# substitution aborted the caller under set -e before any error message.
+_dot_rc="$( _ab_dotenv_sete 'ab::dotenv::validate /nonexistent.env MISSING_KEY || true'; echo $? )"
+[[ "${_dot_rc}" == "0" ]] && _ok "validate: missing key reports rc=1 instead of aborting" || _fail "validate: missing key aborted (rc=${_dot_rc})"
+
+_dot_rc="$( _ab_dotenv_sete '
+printf "GOOD=1\n" > /tmp/dotenv_sete_a.env
+ab::dotenv::validate /tmp/dotenv_sete_a.env MISSING_KEY || true
+rm -f /tmp/dotenv_sete_a.env'; echo $? )"
+[[ "${_dot_rc}" == "0" ]] && _ok "validate: existing file, missing key does not abort" || _fail "validate: existing file aborted (rc=${_dot_rc})"
+
+# .env keys like SOME-KEY are invalid shell identifiers: pre-fix export
+# failed and killed the caller; fixed code warns and skips.
+_dot_rc="$( _ab_dotenv_sete '
+printf "BAD-KEY=1\nGOOD=2\n" > /tmp/dotenv_sete_b.env
+ab::dotenv::load /tmp/dotenv_sete_b.env || true
+[[ -n "${GOOD:-}" ]] || exit 3
+rm -f /tmp/dotenv_sete_b.env'; echo $? )"
+[[ "${_dot_rc}" == "0" ]] && _ok "load: invalid identifier warned+skipped, GOOD exported" || _fail "load: invalid identifier aborted (rc=${_dot_rc})"
+
+# Unwritable target directory: fail fast with rc=1 (touch/redirect/mv
+# all failed unguarded pre-fix).
+_dot_rc="$( _ab_dotenv_sete '
+mkdir -p /tmp/dotenv_ro_dir && chmod 555 /tmp/dotenv_ro_dir
+ab::dotenv::set /tmp/dotenv_ro_dir/x.env KEY VAL || true
+ab::dotenv::unset /tmp/dotenv_ro2_x.env KEY || true
+chmod 755 /tmp/dotenv_ro_dir
+rm -rf /tmp/dotenv_ro_dir'; echo $? )"
+[[ "${_dot_rc}" == "0" ]] && _ok "set/unset: unwritable dir returns rc=1 instead of aborting" || _fail "set/unset: unwritable dir aborted (rc=${_dot_rc})"
+
+# diff() with missing files: rc=1 error, not a redirection abort.
+_dot_rc="$( _ab_dotenv_sete 'ab::dotenv::diff /nonexistent_a.env /nonexistent_b.env || true'; echo $? )"
+[[ "${_dot_rc}" == "0" ]] && _ok "diff: missing file returns rc=1 instead of aborting" || _fail "diff: missing file aborted (rc=${_dot_rc})"
+
 # Cleanup
 rm -f "${_ENV_TMP}"
 

@@ -192,6 +192,49 @@ rm -rf "${_IMP_DIR}"
 ab::store::destroy "${IMP_STORE}" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
+_t_hdr "set -e robustness: L2 reads degrade instead of aborting (2.3.8)"
+
+# Deterministic reproduction of the TOCTOU-class abort: `head` is mocked
+# to fail while the L2 file exists. Pre-fix, the unguarded substitution
+# (expiry/value reads) killed the whole script under set -e; the fixed
+# code degrades to empty expiry/value and keeps going. Every snippet
+# runs in a REAL set -euo pipefail shell: PASS = exit 0 (a documented
+# rc-1 contract is fine — aborting the caller is not).
+
+_ab_store_sete_body() { # _ab_store_sete_body BODY — exit 0 = survived
+  AB_ROOT_DIR="${AB_ROOT_DIR}" AB_BOOT_MODE=fast AB_PLUGINS_ENABLED=0 \
+    bash -c '
+set -euo pipefail
+source "${AB_ROOT_DIR}/astrabash.sh" 2>/dev/null
+ab::import store 2>/dev/null
+head() { return 1; }
+ab::store::destroy sete1 >/dev/null 2>&1 || true
+ab::store::open sete1 >/dev/null 2>&1
+ab::store::set k1 v1 >/dev/null 2>&1
+'"$1"'
+ab::store::destroy sete1 >/dev/null 2>&1 || true
+exit 0
+' >/dev/null 2>&1
+}
+
+_t_eq "store: get() survives failing L2 head under set -e" "0" \
+  "$( _ab_store_sete_body 'ab::store::get k1 >/dev/null'; echo $? )"
+_t_eq "store: keys() survives failing L2 head under set -e" "0" \
+  "$( _ab_store_sete_body 'ab::store::keys sete1 >/dev/null'; echo $? )"
+_t_eq "store: values() survives failing L2 head under set -e" "0" \
+  "$( _ab_store_sete_body 'ab::store::values sete1 >/dev/null'; echo $? )"
+_t_eq "store: dump() survives failing L2 head under set -e" "0" \
+  "$( _ab_store_sete_body 'ab::store::dump sete1 >/dev/null'; echo $? )"
+_t_eq "store: ttl_get() survives failing L2 head under set -e" "0" \
+  "$( _ab_store_sete_body 'ab::store::ttl_get k1 sete1 >/dev/null'; echo $? )"
+_t_eq "store: evict_expired() survives failing L2 head under set -e" "0" \
+  "$( _ab_store_sete_body 'ab::store::evict_expired sete1 >/dev/null'; echo $? )"
+_t_eq "store: export() survives failing L2 head under set -e" "0" \
+  "$( _ab_store_sete_body 'ab::store::export sete1 >/dev/null'; echo $? )"
+
+ab::store::destroy sete1 >/dev/null 2>&1 || true
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

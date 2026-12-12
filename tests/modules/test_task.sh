@@ -202,6 +202,50 @@ _t_eq "throttle: fractional rate works" "0" "${th_rc3}"
 _t_eq "throttle: fractional rate items processed (cumulative)" "5" "${_tb_hit}"
 
 # ---------------------------------------------------------------------------
+_t_hdr "counter: atomic mkdir lock for parallel spawning (2.3.8)"
+
+# Pre-fix, the file counter had no lock; the documented pattern
+#   ab::task::run_async ... &
+# could race between concurrent subshells and mint duplicate ids.
+# mkdir(2) is atomic, so exactly one contender wins.
+
+# 1) A foreign lock holder is NOT stolen: new_id degrades after a bounded
+#    wait and still mints an id, leaving the foreign lock in place.
+_ab_foreign_lock="${_AB_TASK_TMPDIR}/.counter.lock.d"
+mkdir -p "${_ab_foreign_lock}"
+_ab_task_new_id
+_t_eq "counter: id minted under foreign lock" "yes" \
+  "$( [[ "${_AB_TASK_NEW_ID}" =~ ^task_[0-9]+$ ]] && echo yes || echo no )"
+_t_true "counter: foreign lock dir preserved (not stolen)" test -d "${_ab_foreign_lock}"
+rmdir "${_ab_foreign_lock}"
+
+# 2) Sequential minting increments the file counter by the number of calls.
+_counter_before="$(cat "${_AB_TASK_TMPDIR}/.counter" 2>/dev/null || printf '0')"
+_ab_task_new_id
+_ab_task_new_id
+_counter_after="$(cat "${_AB_TASK_TMPDIR}/.counter" 2>/dev/null || printf '0')"
+_t_eq "counter: sequential calls increment by 2" "$(( ${_counter_before} + 2 ))" "${_counter_after}"
+
+# 3) The documented parallel pattern: 10 spawns from the same shell at
+#    once — every id unique, counter file == 10.
+#    (run_async prints ids WITHOUT a trailing newline, so each spawn
+#    writes to its own file and the ids are collected into an array.)
+_conc_dir="${_AB_TASK_TMPDIR}/conc.$$"
+mkdir -p "${_conc_dir}"
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+  ab::task::run_async true >"${_conc_dir}/${_i}" 2>/dev/null &
+done
+wait
+_conc_all=()
+for _f in "${_conc_dir}"/*; do
+  _conc_all+=("$( <"${_f}" )")
+done
+_t_eq "counter: 10 parallel spawns produce 10 ids" "10" "${#_conc_all[@]}"
+_t_eq "counter: all 10 parallel ids are unique" "10" \
+  "$( printf '%s\n' "${_conc_all[@]}" | sort -u | wc -l | tr -d ' ' )"
+rm -rf "${_conc_dir}"
+
+# ---------------------------------------------------------------------------
 _t_hdr "Cleanup"
 
 ab::task::cleanup

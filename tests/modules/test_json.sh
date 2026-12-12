@@ -135,6 +135,78 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+_t_hdr "security: python/node backends — data via argv, never interpolated (2.3.8)"
+
+# Pre-fix, a VALUE like `x'; import os; os.system(...); 'y` escaped the
+# python string in ab::json::set / delete / array_push / merge, and a KEY
+# escaped it in ab::json::get — arbitrary code execution (verified with a
+# canary file on 2026-12-13). The runners now pass data via sys.argv.
+if command -v python3 >/dev/null 2>&1; then
+  # Force the python backend for this section only.
+  _ab_json_backend() { printf 'python3'; }
+
+  _JSON_CANARY="${TMPDIR:-/tmp}/ab_json_canary_$$"
+
+  rm -f "${_JSON_CANARY}"
+  ab::json::set '{"a":1}' "k" "x'; import os; os.system('touch ${_JSON_CANARY}'); 'y" >/dev/null 2>&1 || true
+  [[ ! -e "${_JSON_CANARY}" ]] && _t_ok "set: adversarial value executes no code" || _t_fail "set: adversarial value executes no code" "no canary" "canary exists"
+  rm -f "${_JSON_CANARY}"
+
+  ab::json::get '{"a":1}' "a']; import os; os.system('touch ${_JSON_CANARY}'); #" >/dev/null 2>&1 || true
+  [[ ! -e "${_JSON_CANARY}" ]] && _t_ok "get: adversarial key executes no code" || _t_fail "get: adversarial key executes no code" "no canary" "canary exists"
+  rm -f "${_JSON_CANARY}"
+
+  ab::json::delete '{"a":1}' "a', None); import os; os.system('touch ${_JSON_CANARY}'); #" >/dev/null 2>&1 || true
+  [[ ! -e "${_JSON_CANARY}" ]] && _t_ok "delete: adversarial key executes no code" || _t_fail "delete: adversarial key executes no code" "no canary" "canary exists"
+  rm -f "${_JSON_CANARY}"
+
+  ab::json::array_push '["a"]' "x'; import os; os.system('touch ${_JSON_CANARY}'); 'y" >/dev/null 2>&1 || true
+  [[ ! -e "${_JSON_CANARY}" ]] && _t_ok "array_push: adversarial value executes no code" || _t_fail "array_push: adversarial value executes no code" "no canary" "canary exists"
+  rm -f "${_JSON_CANARY}"
+
+  ab::json::merge '{}' "'''); import os; os.system('touch ${_JSON_CANARY}'); #" >/dev/null 2>&1 || true
+  [[ ! -e "${_JSON_CANARY}" ]] && _t_ok "merge: adversarial json executes no code" || _t_fail "merge: adversarial json executes no code" "no canary" "canary exists"
+  rm -f "${_JSON_CANARY}"
+
+  # Data integrity with adversarial keys/values: stored and read back verbatim.
+  _SET_OUT="$(_ab_json_run_set_python '{"a":1}' k "quote'semi:colon" python3)"
+  _t_eq "set: adversarial value round-trips verbatim" "quote'semi:colon" \
+    "$(ab::json::get "${_SET_OUT}" k 2>/dev/null || true)"
+  _SET_OUT="$(_ab_json_run_set_python '{"a":1}' "key'with'quotes" v python3)"
+  _t_eq "set: adversarial key round-trips verbatim" "v" \
+    "$(ab::json::get "${_SET_OUT}" "key'with'quotes" 2>/dev/null || true)"
+
+  # Path-runner semantics preserved (string key / [N] index / nested).
+  _t_eq "py-path: string key" "Alice" "$(_ab_json_run_python_path '{"name":"Alice"}' python3 name)"
+  _t_eq "py-path: [N] index" "b" "$(_ab_json_run_python_path '{"items":["a","b"]}' python3 items "[1]")"
+  _t_eq "py-path: nested" "v" "$(_ab_json_run_python_path '{"nested":{"deep":"v"}}' python3 nested deep)"
+
+  # has() must answer "not found" instead of aborting under set -e.
+  _has_rc=0
+  ab::json::has '{"a":1}' "definitely_missing_key_$$" || _has_rc=$?
+  _t_eq "has: python backend missing key -> rc 1 (no abort)" "1" "${_has_rc}"
+
+  # to_env with an invalid identifier warns+skips instead of aborting.
+  ab::json::to_env '{"bad-key": "v", "GOOD_KEY": "w"}' "TE_"
+  _t_eq "to_env: invalid identifier skipped, valid exported" "w" "${TE_GOOD_KEY:-}"
+
+  # Restore the real backend selector (the module's original definition).
+  _ab_json_backend() {
+    ab::capability::get "json" 2>/dev/null || printf 'none'
+  }
+else
+  _t_skip "python-backend injection canaries (python3 not installed)"
+fi
+
+if command -v node >/dev/null 2>&1; then
+  _t_eq "node-path: string key" "Alice" "$(_ab_json_run_node_path '{"name":"Alice"}' name)"
+  _t_eq "node-path: string index" "b" "$(_ab_json_run_node_path '{"items":["a","b"]}' items 1)"
+  _t_eq "node-path: nested" "v" "$(_ab_json_run_node_path '{"nested":{"deep":"v"}}' nested deep)"
+else
+  _t_skip "node-path runners (node not installed)"
+fi
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"
