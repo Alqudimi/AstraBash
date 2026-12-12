@@ -56,10 +56,31 @@ _ab_task_new_id() {
   # in-memory counter increment is lost and every task would collide on
   # the same id "task_1" (status/rc/output files would overwrite each
   # other). The per-shell _AB_TASK_TMPDIR makes the file counter private
-  # to this shell instance, and id creation is sequential by design
-  # (background workers never mint ids), so no locking is required.
+  # to this shell instance.
+  #
+  # The read-increment-write cycle is guarded by an atomic mkdir lock.
+  # The documented parallel pattern
+  #   ab::task::run_async ... &
+  # mints ids from several subshells of the same shell simultaneously;
+  # mkdir(2) is atomic, so exactly one contender wins and ids stay
+  # unique. The wait is bounded (25 x 10ms): if a holder dies before
+  # releasing, the loser proceeds unlocked — degraded to the pre-lock
+  # behavior rather than hanging. The shell-level EXIT trap removes the
+  # whole tmpdir (lock included) on normal termination.
   local cfile="${_AB_TASK_TMPDIR}/.counter"
+  local lock_dir="${_AB_TASK_TMPDIR}/.counter.lock.d"
   mkdir -p "${_AB_TASK_TMPDIR}" 2>/dev/null || true
+
+  local locked=0 tries=0
+  while (( tries < 25 )); do
+    if mkdir "${lock_dir}" 2>/dev/null; then
+      locked=1
+      break
+    fi
+    sleep 0.01 2>/dev/null || true
+    tries=$(( tries + 1 ))
+  done
+
   local n=0
   if [[ -f "${cfile}" ]]; then
     n="$(cat "${cfile}" 2>/dev/null || printf '0')"
@@ -67,6 +88,11 @@ _ab_task_new_id() {
   fi
   n=$(( n + 1 ))
   printf '%d' "${n}" >"${cfile}" 2>/dev/null || true
+
+  if [[ "${locked}" == "1" ]]; then
+    rmdir "${lock_dir}" 2>/dev/null || true
+  fi
+
   _AB_TASK_COUNTER="${n}"
   _AB_TASK_NEW_ID="$(printf 'task_%d' "${n}")"
 }

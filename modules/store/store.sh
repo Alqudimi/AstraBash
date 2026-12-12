@@ -140,14 +140,17 @@ ab::store::get() {
   [[ -f "${file}" ]] || return 1
 
   local expiry
-  expiry="$(head -1 "${file}" 2>/dev/null)"
+  # TOCTOU guard: the L2 file can vanish/unreadable between the -f check
+  # above and this read (concurrent eviction) — degrade to "no expiry"
+  # instead of aborting the caller under set -e.
+  expiry="$(head -1 "${file}" 2>/dev/null || printf '')"
   if [[ -n "${expiry}" && "${expiry}" != "0" ]] && ((now > expiry)); then
     rm -f "${file}" 2>/dev/null
     return 1
   fi
 
   local value
-  value="$(tail -n +2 "${file}" 2>/dev/null)"
+  value="$(tail -n +2 "${file}" 2>/dev/null || printf '')"
   # Populate L1
   ab::compat::assoc_set _AB_STORE_L1 "${store}:${key}" "${value}"
   ab::compat::assoc_set _AB_STORE_L1_EXP "${store}:${key}" "${expiry}"
@@ -197,7 +200,8 @@ ab::store::keys() {
   for f in "${dir}"/*; do
     [[ -f "${f}" ]] || continue
     key="$(basename "${f}")"
-    expiry="$(head -1 "${f}" 2>/dev/null)"
+    # TOCTOU guard for the head read (file may be evicted concurrently).
+    expiry="$(head -1 "${f}" 2>/dev/null || printf '')"
     if [[ -z "${expiry}" || "${expiry}" == "0" ]] || ((now < expiry)); then
       printf '%s\n' "${key}"
     fi
@@ -211,7 +215,11 @@ ab::store::values() {
   local store="${1:-${_AB_STORE_CURRENT}}"
   local key
   while IFS= read -r key; do
-    [[ -n "${key}" ]] && ab::store::get "${key}" "${store}"
+    # get() fails when the key expires/vanishes between keys() and get()
+    # — print nothing for that key instead of aborting under set -e.
+    if [[ -n "${key}" ]]; then
+      ab::store::get "${key}" "${store}" || printf ''
+    fi
   done < <(ab::store::keys "${store}")
 }
 
@@ -273,7 +281,9 @@ ab::store::dump() {
   while IFS= read -r key; do
     [[ -z "${key}" ]] && continue
     local value
-    value="$(ab::store::get "${key}" "${store}")"
+    # Rescue: get() fails on racing expiry/eviction — degraded ""
+    # beats aborting the user's script under set -e.
+    value="$(ab::store::get "${key}" "${store}" || printf '')"
     printf '  \033[1;33m%-30s\033[0m = %s\n' "${key}" "${value}"
   done < <(ab::store::keys "${store}")
   printf '\n'
@@ -331,7 +341,8 @@ ab::store::ttl_get() {
     return 1
   }
   local expiry
-  expiry="$(head -1 "${file}" 2>/dev/null)"
+  # TOCTOU guard (same as get()): file may vanish between -f and head.
+  expiry="$(head -1 "${file}" 2>/dev/null || printf '')"
   if [[ -z "${expiry}" || "${expiry}" == "0" ]]; then
     printf '%s' '-1' # no TTL
     return 0
@@ -356,7 +367,7 @@ ab::store::evict_expired() {
   local f expiry
   for f in "${dir}"/*; do
     [[ -f "${f}" ]] || continue
-    expiry="$(head -1 "${f}" 2>/dev/null)"
+    expiry="$(head -1 "${f}" 2>/dev/null || printf '')"
     [[ -n "${expiry}" && "${expiry}" != "0" ]] && ((now > expiry)) && rm -f "${f}" 2>/dev/null || true
   done
 }
@@ -422,7 +433,8 @@ ab::store::export() {
   while IFS= read -r key; do
     [[ -z "${key}" ]] && continue
     local value
-    value="$(ab::store::get "${key}" "${store}")"
+    # Rescue: racing expiry/eviction between keys() and get().
+    value="$(ab::store::get "${key}" "${store}" || printf '')"
     printf '%s=%q\n' "${key}" "${value}"
   done < <(ab::store::keys "${store}")
 }
