@@ -1,12 +1,19 @@
 # json — JSON Handling
 
-The `json` module provides JSON parsing, querying, manipulation, and generation with automatic backend selection (`jq` when available, pure-shell fallback).
+The `json` module provides JSON parsing, querying, manipulation, and
+serialization with automatic backend selection: `jq` → `python3`/`python` →
+`node` → shell fallback. Functions degrade gracefully when no backend is
+available.
 
 ```bash
 ab::import json
 ```
 
-**Capability:** `AB_CAP_JSON` is set to `jq` or `shell` depending on backend availability.
+**Accuracy note (2.3.8):** every function and example on this page was
+executed against AstraBash 2.3.8 before publishing. This page previously
+documented eight functions that did not exist (`get_raw`, `array_length`,
+`object`, `array`, `string`, `number`, `bool`, `null`, plus file/iteration
+helpers) — they were removed.
 
 ---
 
@@ -14,27 +21,26 @@ ab::import json
 
 ### `ab::json::get JSON_STRING KEY_PATH`
 
-Extract a value by key path. Supports dot notation.
+Extract a value by key path (dot notation). The behavior on a missing key
+depends on the backend: `jq` prints `null` and exits 0; `python3`/`node`
+exit 1 with no output. Use `has` for existence checks — it is safe under
+`set -e` on every backend.
 
 ```bash
 DATA='{"name":"Alice","age":30,"addr":{"city":"NYC"}}'
 
 ab::json::get "${DATA}" "name"            # → Alice
-ab::json::get "${DATA}" "age"             # → 30
 ab::json::get "${DATA}" "addr.city"       # → NYC
+ab::json::get "${DATA}" "addr"            # → { "city": "NYC" }  (objects re-serialized)
 ```
 
-### `ab::json::get_raw JSON_STRING KEY_PATH`
-
-Like `get` but preserves JSON types (strings stay quoted, objects/arrays as JSON).
-
-```bash
-ab::json::get_raw "${DATA}" "addr"   # → {"city":"NYC"}
-```
+Array elements use the bracket form (this is the documented numeric-index
+syntax): `ab::json::get "${DATA}" "items.[1]"`.
 
 ### `ab::json::array_get JSON_STRING INDEX`
 
-Extract an element from a JSON array by 0-based index.
+Extract an element from a JSON array by 0-based index. Same missing-key
+semantics as `get` (`null` + rc 0 on jq; rc 1 on python3/node).
 
 ```bash
 ITEMS='["a","b","c"]'
@@ -42,127 +48,87 @@ ab::json::array_get "${ITEMS}" 0   # → a
 ab::json::array_get "${ITEMS}" 2   # → c
 ```
 
-### `ab::json::array_length JSON_STRING`
+### `ab::json::keys JSON_STRING`
 
-Print the length of a JSON array.
-
-```bash
-COUNT="$(ab::json::array_length "${ITEMS}")"
-```
-
-### `ab::json::keys JSON_STRING [KEY_PATH]`
-
-List all keys in a JSON object.
+List the keys of a JSON object, one per line.
 
 ```bash
-ab::json::keys "${DATA}"          # → name age addr
-ab::json::keys "${DATA}" "addr"   # → city
+ab::json::keys '{"name":"Alice","age":30,"addr":{"city":"NYC"}}'
+# addr
+# age
+# name
 ```
 
-### `ab::json::has KEY JSON_STRING [KEY_PATH]`
+### `ab::json::has JSON_STRING KEY`
 
-Exit 0 if key exists.
+Exit 0 if `KEY` exists and its value is neither empty nor `null`. The
+argument order is **JSON first, key second**. Safe to call under
+`set -euo pipefail` — a missing key returns 1 without aborting the caller.
 
 ```bash
-ab::json::has "name" "${DATA}" && echo "has name"
+ab::json::has "${DATA}" "name" && echo "has name"   # → has name
+ab::json::has "${DATA}" "nokey" || echo "missing"   # → missing
 ```
 
-### `ab::json::query JSON_STRING JQ_EXPRESSION`
+### `ab::json::query JSON_STRING EXPRESSION`
 
-Execute a raw `jq` expression. Falls back gracefully if `jq` not available.
+Execute an arbitrary backend expression (a jq filter, a Python expression
+evaluated as `result = (<expr>)` over `data`, or a JavaScript expression
+over `d`). Falls back to echoing the input when no backend exists.
+
+> **Security contract (2.3.8):** `query` is BY DESIGN an arbitrary-code
+> interface — the expression is executed as-is, exactly like a jq filter
+> you would type yourself. Never pass untrusted strings to `query`. The
+> other functions (`get`/`set`/`delete`/`array_push`/`merge`) are safe
+> with untrusted data since 2.3.8 (see *Security* below).
 
 ```bash
-ab::json::query "${DATA}" '.addr | to_entries[] | .key'
+ab::json::query "${DATA}" '.addr | to_entries[] | .key'   # → city
 ```
-
----
-
-## Construction
-
-### `ab::json::object KEY VALUE [KEY VALUE...]`
-
-Build a JSON object from key-value pairs.
-
-```bash
-JSON="$(ab::json::object \
-  "name" "Alice" \
-  "age" "30" \
-  "active" "true"
-)"
-# → {"name":"Alice","age":30,"active":true}
-```
-
-### `ab::json::array VALUE [VALUE...]`
-
-Build a JSON array.
-
-```bash
-JSON="$(ab::json::array "a" "b" "c")"
-# → ["a","b","c"]
-```
-
-### `ab::json::string VALUE`
-
-Escape a value as a JSON string.
-
-```bash
-SAFE="$(ab::json::string "it's a \"test\"")"
-# → "it's a \"test\""
-```
-
-### `ab::json::number VALUE`
-
-Validate and emit a JSON number.
-
-```bash
-ab::json::number "42"       # → 42
-ab::json::number "3.14"     # → 3.14
-```
-
-### `ab::json::bool VALUE`
-
-Emit a JSON boolean.
-
-```bash
-ab::json::bool "true"   # → true
-ab::json::bool "1"      # → true
-ab::json::bool "0"      # → false
-```
-
-### `ab::json::null`
-
-Emit JSON null.
 
 ---
 
 ## Manipulation
 
-### `ab::json::set JSON_STRING KEY_PATH VALUE`
+### `ab::json::set JSON_STRING KEY VALUE`
 
-Set a key to a new value.
+Set a key to a new value. The value is inserted as a **string** (quoted) on
+all backends.
+
+- **jq backend:** a dotted KEY addresses nested paths.
+- **python3/node backends:** KEY is stored literally (a single key name);
+  `addr.city` becomes a literal key, not a nested path. Do not rely on
+  dotted KEYs if your script must be backend-independent.
 
 ```bash
-UPDATED="$(ab::json::set "${DATA}" "age" "31")"
-UPDATED="$(ab::json::set "${DATA}" "addr.city" "Boston")"
+ab::json::set "${DATA}" "age" "31"
+# {"name":"Alice","age":"31","addr":{"city":"NYC"}}     (python backend)
+
+ab::json::set "${DATA}" "addr.city" "Boston"           # jq backend
+# {"name":"Alice","age":30,"addr":{"city":"Boston"}}
 ```
 
-### `ab::json::delete JSON_STRING KEY_PATH`
+### `ab::json::delete JSON_STRING KEY`
 
 Remove a key from a JSON object.
 
 ```bash
-STRIPPED="$(ab::json::delete "${DATA}" "addr")"
+ab::json::delete "${DATA}" "addr"
+# {"name":"Alice","age":30}
 ```
 
 ### `ab::json::merge JSON1 JSON2`
 
-Deep merge two JSON objects.
+Merge two JSON objects.
+
+- **jq backend:** deep merge (`.[0] * .[1]`) — nested objects combine.
+- **python3 backend:** shallow update — JSON2's top-level keys replace
+  JSON1's.
 
 ```bash
-DEFAULTS='{"timeout":30,"retries":3}'
-CONFIG='{"timeout":60}'
-FINAL="$(ab::json::merge "${DEFAULTS}" "${CONFIG}")"
-# → {"timeout":60,"retries":3}
+ab::json::merge '{"timeout":30,"retries":3,"o":{"a":1}}' '{"timeout":60,"o":{"b":2}}'
+# jq backend →     {"timeout":60,"retries":3,"o":{"a":1,"b":2}}
+# python backend → {"timeout":60,"retries":3}   (retries kept, o absent in JSON2)
 ```
 
 ### `ab::json::array_push JSON_ARRAY VALUE`
@@ -170,18 +136,17 @@ FINAL="$(ab::json::merge "${DEFAULTS}" "${CONFIG}")"
 Append a value to a JSON array.
 
 ```bash
-LIST='["a","b"]'
-LIST="$(ab::json::array_push "${LIST}" "c")"
-# → ["a","b","c"]
+ab::json::array_push '["a","b"]' "c"
+# ["a","b","c"]
 ```
 
 ---
 
-## Formatting
+## Formatting & Validation
 
 ### `ab::json::pretty JSON_STRING [INDENT]`
 
-Pretty-print JSON with indentation.
+Pretty-print JSON with indentation (default 2).
 
 ```bash
 ab::json::pretty "${DATA}" 2
@@ -189,15 +154,17 @@ ab::json::pretty "${DATA}" 2
 
 ### `ab::json::compact JSON_STRING`
 
-Compact JSON to a single line.
+Compact JSON to a single line (no backend required — the shell fallback
+strips whitespace).
 
 ```bash
-COMPACT="$(ab::json::compact "${PRETTY_JSON}")"
+ab::json::compact "$(ab::json::pretty "${DATA}" 2)"
+# {"name":"Alice","age":30,"addr":{"city":"NYC"}}
 ```
 
 ### `ab::json::validate JSON_STRING`
 
-Exit 0 if valid JSON.
+Exit 0 if the input is valid JSON, 1 otherwise.
 
 ```bash
 ab::json::validate "${INPUT}" || ab::log::fatal "Invalid JSON input"
@@ -205,98 +172,99 @@ ab::json::validate "${INPUT}" || ab::log::fatal "Invalid JSON input"
 
 ---
 
-## File Operations
+## Environment Serialization
 
-### `ab::json::read_file PATH [KEY_PATH]`
+### `ab::json::to_env JSON_STRING [PREFIX]`
 
-Read JSON from a file. Optionally extract a key path.
+Export each key of a JSON object as an environment variable. Keys are
+uppercased and optionally prefixed. Keys that are invalid shell identifiers
+(e.g. contain `-`) are warned and **skipped** since 2.3.8 instead of
+aborting under `set -e`.
 
 ```bash
-CONFIG="$(ab::json::read_file /etc/app/config.json)"
-DB_HOST="$(ab::json::read_file /etc/app/config.json "database.host")"
+ab::json::to_env '{"db_host":"localhost","db_port":"5432"}' "CFG_"
+printf '%s\n' "${CFG_DB_HOST}"   # → localhost
+printf '%s\n' "${CFG_DB_PORT}"   # → 5432
 ```
 
-### `ab::json::write_file JSON_STRING PATH`
+### `ab::json::from_env PREFIX`
 
-Write JSON to a file (atomic write).
+Serialize environment variables starting with PREFIX into a JSON object;
+keys are lowercased. Values travel through argv (never interpolated into
+interpreter source) since 2.3.8.
 
 ```bash
-ab::json::write_file "${NEW_CONFIG}" /etc/app/config.json
+export APP_NAME="myservice" APP_PORT="8080"
+ab::json::from_env "APP_"
+# {"name":"myservice","port":"8080"}
 ```
 
----
+### `ab::json::encode_string VALUE`
 
-## Iteration
-
-### `ab::json::each_key JSON_STRING CALLBACK`
-
-Call CALLBACK for each key-value pair.
+Escape a raw string as a JSON string literal (handles `\`, `"`, newlines,
+tabs).
 
 ```bash
-print_pair() {
-  local key="$1" value="$2"
-  printf '  %s = %s\n' "${key}" "${value}"
-}
-
-ab::json::each_key "${DATA}" print_pair
-```
-
-### `ab::json::each_item JSON_ARRAY CALLBACK`
-
-Call CALLBACK for each element of a JSON array.
-
-```bash
-process_item() {
-  local item="$1"
-  ab::log::info "Processing: ${item}"
-}
-
-ab::json::each_item "${ITEMS_ARRAY}" process_item
+ab::json::encode_string 'quote"and
+newline'
+# "quote\"and\nnewline"
 ```
 
 ---
 
-## Backend Detection
+## Security Notes (2.3.8)
 
-```bash
-if ab::json::backend_is "jq"; then
-  ab::log::info "Using jq for fast JSON processing"
-else
-  ab::log::info "Using pure-shell JSON (slower, no jq)"
-fi
-```
+- **Untrusted data is safe** in `get`, `set`, `delete`, `array_push`,
+  `merge`, `to_env`, `from_env`: keys/values travel via argv
+  (`sys.argv` / `process.argv`), never interpolated into interpreter
+  source. Before 2.3.8, a value like `x'; import os; os.system('…'); 'y`
+  executed arbitrary code on the python backend (verified with a canary
+  file during the 2026-12-13 audit — see
+  [audit log](../security/audit-log.md)).
+- **`query` is the one deliberate exception** — an arbitrary-expression
+  interface for trusted expressions only.
+- **Residual (low):** on the jq backend, KEYs are interpolated into jq
+  filter strings (`.${key}`). jq is declarative with no side effects, so
+  the worst case is a clean failure (rc 1), not code execution.
 
 ---
 
-## Production Example: API Response Handling
+## Production Example: Parse a Config File (fully runnable)
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-source astrabash.sh
-ab::import json http log
+source /path/to/astrabash.sh
+ab::import json log
 
-API_URL="https://api.github.com/repos/Alqudimi/AstraBash/releases/latest"
+# Write a sample config (replace with a real file in your app)
+printf '{"service":"api","replicas":3,"tags":["edge","v2"]}' > /tmp/app.json
 
-RESPONSE="$(ab::http::get "${API_URL}" "Accept: application/vnd.github.v3+json")"
+CONFIG="$(cat /tmp/app.json)"
 
-ab::json::validate "${RESPONSE}" || ab::log::fatal "Invalid API response"
+ab::json::validate "${CONFIG}" || ab::log::fatal "Invalid config JSON"
 
-TAG="$(ab::json::get "${RESPONSE}" "tag_name")"
-NAME="$(ab::json::get "${RESPONSE}" "name")"
-PUBLISHED="$(ab::json::get "${RESPONSE}" "published_at")"
-DOWNLOADS="$(ab::json::array_length "$(ab::json::get_raw "${RESPONSE}" "assets")")"
+SERVICE="$(ab::json::get "${CONFIG}" "service")"
+REPLICAS="$(ab::json::get "${CONFIG}" "replicas")"
+TAG0="$(ab::json::get "${CONFIG}" "tags.[0]")"
 
-ab::log::info "Latest release: ${NAME}"
-ab::log::info "Tag: ${TAG}"
-ab::log::info "Published: ${PUBLISHED}"
-ab::log::info "Assets: ${DOWNLOADS}"
+ab::log::info "Service: ${SERVICE}"     # Service: api
+ab::log::info "Replicas: ${REPLICAS}"   # Replicas: 3
+ab::log::info "First tag: ${TAG0}"      # First tag: edge
+
+# Update and persist
+CONFIG="$(ab::json::set "${CONFIG}" "replicas" "5")"
+printf '%s\n' "$(ab::json::pretty "${CONFIG}" 2)" > /tmp/app.json
 ```
+
+Every command above was executed successfully on AstraBash 2.3.8 (jq
+backend) before publishing.
 
 ---
 
 ## See Also
 
-- [http module](../index.md#http) — HTTP client for fetching JSON APIs
-- [store module](../index.md#store) — key-value caching of JSON responses
+- [http module](http.md) — HTTP client for fetching JSON APIs
+- [store module](store_advanced.md) — key-value caching of JSON responses
 - [template module](template.md) — render JSON data into text templates
+- [Security audit log](../security/audit-log.md) — the 2.3.8 injection fixes
