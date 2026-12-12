@@ -6,6 +6,58 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.7] — 2026-12-13
+
+### Fixed
+- **`ab::watch::dir` polling fallback was modification-blind (root fix).**
+  The no-inotify branch hashed the directory's file-NAME list only
+  (`find | sort | md5sum`), so content modifications never changed the hash
+  and the callback never fired; worse, the initial snapshot raced the first
+  poll inside the background subshell, so a file created right after
+  subscription could be swallowed silently. The fallback now diffs a
+  path+mtime+size listing (`stat -c '%n %Y %s'` with a BSD `stat -f`
+  fallback, taken synchronously in the caller's shell before the watcher
+  forks) and emits per-file `CREATE`/`MODIFY`/`DELETE` events with the
+  affected path. The diff runs on PATHS, not whole lines — a line-based comm
+  reported every modification as a bogus CREATE+DELETE pair. Verified by
+  execution: create, modify and delete each fire with the correct path.
+- **`wid="$(ab::watch::file ...)"` captured "watch_1watch_1".** The internal
+  id helper printed the id AND the public function printed it again — every
+  command-substitution capture got the id doubled. The helper is now silent;
+  public functions print the id exactly once.
+- **A watcher started inside a command substitution deadlocked the caller.**
+  The background loop inherited the substitution's stdout pipe, so `$(...)`
+  blocked until the script exited (observed as a full test-runner hang).
+  Watcher loops now run with stdout on /dev/null (stderr preserved): the
+  capture returns immediately and the printed id remains a valid
+  fire-and-forget handle. Callback stdout is discarded BY DESIGN — callbacks
+  log via files or stderr.
+- **`ab::watch::debounce` was a silent no-op** — it stored the window but no
+  loop ever read it. The per-watcher millisecond window is now honored by the
+  poll/file/dir loops (events inside the window are dropped; set it BEFORE
+  starting the watcher, keyed by the id the watcher will receive).
+- **Watchers survived their owning script (zombie-blind liveness).** The
+  loops checked `kill -0 $PPID`, which succeeds on ZOMBIES — a terminated
+  script lingered as a corpse until its parent reaped it and the watcher
+  kept firing events the whole time (confirmed empirically: events fired 3+
+  seconds after the owner was killed). Two root changes: (1) the owner anchor
+  is now the script that CREATED the watcher — `$BASHPID == $$` for direct
+  calls (anchor `$$`), `$PPID` for watchers created inside a command
+  substitution (whose subshell dies immediately); (2) liveness checks are
+  zombie-aware via `/proc/PID/stat` state (BSD `ps -o state` fallback) — a
+  zombie owner counts as dead. Inotify branches additionally get a watchdog
+  subshell that kills the watcher when the owner dies.
+- `modules/watch/watch.sh` rewritten with these contracts documented inline;
+  new regression suite `tests/modules/test_watch_dir.sh` (14 assertions:
+  snapshot correctness, CREATE/MODIFY/DELETE with exact paths, bare-id
+  capture, predicted-id debounce, stop semantics, and the zombie-liveness
+  contract). Full suite: 69/69 green.
+
+### Documentation
+- (this release ships with the 2.3.7 documentation run — Arabic cookbook,
+  troubleshooting error table and the rewritten watch API page follow in
+  dedicated docs commits)
+
 ## [2.3.6] — 2026-12-13
 
 ### Security
