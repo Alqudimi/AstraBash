@@ -130,6 +130,35 @@ the calling script itself:
   default, which previously violated the documented "prints empty string"
   contract under `set -euo pipefail`.
 
+## FIXED (follow-up round, 2026-12-13 — Audit 2, scope: `modules/` name-eval + `set -e` batch)
+
+- `ab::queue::to_array` and `ab::pipeline::to_array` — **command injection,
+  critical, CONFIRMED EMPIRICALLY.** Both functions interpolated the
+  caller-supplied ARRAY_NAME into `eval "${arr_name}=()"` and passed it to
+  `read -ra`. During this audit a canary test executed the hostile name
+  `x]; touch /tmp/canary; true` against the REAL module and the canary file
+  appeared — the injection was live, not theoretical. The previous round's
+  compat-layer reasoning applies verbatim: a name that is not a plain
+  identifier can never reference a real array, so its only possible effect
+  was executing attacker text; a name that failed to parse additionally
+  aborted the user's script under `set -e` (eval syntax error rc=2). Both
+  functions now gate with `^[A-Za-z_][A-Za-z0-9_]*$` → stderr warning + rc=1.
+  Canary-proofed regressions in `tests/modules/test_queue.sh` and
+  `tests/modules/test_pipeline.sh`. (Recommendation 1 above is hereby
+  partially implemented for `queue` via validation rather than namerefs —
+  `read -ra NAME` cannot take a nameref, so the gate is the correct tool.)
+- `modules/http` `_ab_http_curl` — bare `raw="$(curl ...)"` aborted the
+  user's script under `set -e` on network errors before status bookkeeping;
+  rc now propagates explicitly and `_AB_HTTP_LAST_STATUS` always reflects
+  curl's `000` convention when no response arrived.
+- `modules/http` `download` — `capability::get` returns 1 BY DESIGN with no
+  backend; the bare assignment aborted instead of reaching the `*` fallback
+  (same class as the five capability fixes of 2026-12-12).
+- `modules/task` `reduce` / `throttle` / `wait` / `status` / `exit_code` —
+  callback-failure abort, awk rate abort (with awk-program injection surface
+  now guarded), and three `[[ -f ]] && var=$(cat ...)` TOCTOU races with
+  concurrent task cleanup. All degrade to their documented contracts.
+
 ## Recommendations (next runs)
 
 1. Migrate the remaining array-name evals (`arr`, `schema`, `ui`, `queue`) to

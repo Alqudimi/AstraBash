@@ -6,6 +6,61 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.6] — 2026-12-13
+
+### Security
+- **Command injection via `ab::queue::to_array` and `ab::pipeline::to_array`
+  (critical).** Both functions interpolated the caller-supplied ARRAY_NAME
+  into `eval "${arr_name}=()"` and handed it to `read -ra`. A hostile name
+  that parsed as shell code (e.g. `x]; touch /tmp/pwned; true`) executed
+  arbitrary commands — confirmed empirically during the 2026-12-13 audit
+  with a canary file; a name that failed to parse additionally aborted the
+  user's whole script under `set -e`. Both functions now gate the name with
+  `^[A-Za-z_][A-Za-z0-9_]*$` (the same gate the compat layer got in 2.3.5)
+  and degrade to a loud stderr warning + rc=1 on rejection. Regression
+  assertions added to `tests/modules/test_queue.sh` (7) and
+  `tests/modules/test_pipeline.sh` (5), including canary-file proof that the
+  injection never executes on either the empty or the items code path.
+
+### Fixed
+- **modules/ `set -e` audit batch 1 (mutex/lock/task/http).** Continued the
+  P0 hardening with the `scan_cmdsubst.py` triage scanner over the four
+  critical modules (44 raw sites → 7 real abort-capable fixes; the rest
+  verified infallible: printf-based path helpers, always-0 producers like
+  `assoc_get`/`mutex::owner`/`task::wait_any`, condition contexts):
+  - `modules/http` `_ab_http_curl`: the bare `raw="$(curl ...)"` aborted the
+    user's script under `set -e` on network errors (refused/DNS/timeout)
+    BEFORE the status bookkeeping. The rc now propagates explicitly,
+    `_AB_HTTP_LAST_STATUS` is always set (curl's `000` convention when no
+    response arrived) and the body is still printed.
+  - `modules/http` `download`: `capability::get` returns 1 BY DESIGN when no
+    backend exists — the bare assignment aborted the script instead of
+    reaching the intended `*` fallback (same class as the five capability
+    fixes in 2.3.5).
+  - `modules/task` `reduce`: a failing callback aborted the caller before
+    the accumulator could be printed; the rc now propagates as reduce's rc
+    with the last accumulator still printed (same pattern as `cache::memoize`).
+  - `modules/task` `throttle`: `awk "1.0/${rate}"` aborted on a zero, empty
+    or non-numeric rate. Now a loud warning + `delay=0` (no throttling); the
+    charset guard also blocks awk-program injection before the value is
+    interpolated into the BEGIN block; fractional rates (0.5/s) keep working.
+  - `modules/task` `wait`/`status`/`exit_code`: three `[[ -f f ]] &&
+    var=$(cat f)` reads raced concurrent task cleanup (file vanished between
+    the existence check and the read) — TOCTOU, same class fixed in
+    `runtime/cache.sh` in 2.3.5; now degrade to the documented empty/miss
+    paths.
+  - Robustness regressions added to `tests/modules/test_task.sh` (9) and
+    `tests/modules/test_http.sh` (6): reduce rc-propagation, throttle
+    degradation for 0/empty/non-numeric/fractional rates, curl hard failure
+    status contract, no-backend download path — all offline-deterministic.
+
+### Notes
+- The 2026-12-13 scheduled test run re-ran the three time-sensitive suites
+  (`test_lock.sh`, `test_kernel.sh`, `test_stress.sh`) 5 consecutive times
+  each after a full 68/68 green run: zero flakiness, stable durations.
+
+---
+
 ## [2.3.5] — 2026-12-12
 
 ### Fixed

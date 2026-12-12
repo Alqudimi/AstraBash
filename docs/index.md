@@ -2,7 +2,7 @@
 
 Welcome to the AstraBash documentation — the complete reference for the AstraBash modular runtime framework for Bash and Zsh.
 
-**Version:** 2.3.5 | **Repository:** [github.com/Alqudimi/AstraBash](https://github.com/Alqudimi/AstraBash)
+**Version:** 2.3.6 | **Repository:** [github.com/Alqudimi/AstraBash](https://github.com/Alqudimi/AstraBash)
 
 ---
 

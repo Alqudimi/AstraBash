@@ -35,7 +35,7 @@ set -euo pipefail
 _AB_BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AB_ROOT_DIR="$(cd "${_AB_BIN_DIR}/.." && pwd)"
 
-readonly AB_CLI_VERSION="2.3.5"
+readonly AB_CLI_VERSION="2.3.6"
 
 _ab_color_red="\033[0;31m"
 _ab_color_green="\033[0;32m"
