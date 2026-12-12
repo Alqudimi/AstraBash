@@ -70,9 +70,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   keep their `A || B` form — the trailing `||` branch guarantees rc=0.
 
 ### Documentation
-- (this release ships with the 2.3.7 documentation run — Arabic cookbook,
-  troubleshooting error table and the rewritten watch API page follow in
-  dedicated docs commits)
+- **Arabic cookbook (docs/cookbook/ar.md, 1455 lines)** — 26 production-grade
+  recipes in 7 categories; every script executed successfully before
+  publishing (26/26), every output a real output. Includes a golden-contracts
+  section, a modules-usage matrix and an accuracy statement. Wired into
+  mkdocs nav + cookbook index; all 85 nav links verified (0 missing).
+- **Troubleshooting error table (TROUBLESHOOTING.md)** — 15-row bilingual
+  error→cause→fix table; every message reproduced on 2.3.7 first.
+- **watch API page rewritten (docs/api/modules/watch.md)** — the previous
+  page documented a fabricated API (file_once, set_poll_interval,
+  dir_recursive, is_watching, ms intervals, wrong callback arg order);
+  the new page documents the real 11-function surface with both calling
+  contracts, callback rules and the 2.3.7 fixes.
 
 ## [2.3.6] — 2026-12-13
 
