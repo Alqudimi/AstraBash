@@ -153,7 +153,9 @@ ab::fmt::box() {
   for line in "${lines[@]}"; do
     local vlen
     vlen="$(ab::fmt::visible_len "${line}")"
-    ((vlen > max_len)) && max_len="${vlen}"
+    if ((vlen > max_len)); then
+      max_len="${vlen}"
+    fi
   done
   local inner_width=$((max_len + 2))
   local top_border="╭$(printf '%.0s─' $(seq 1 $inner_width))╮"
@@ -186,7 +188,9 @@ ab::fmt::box_double() {
   for line in "${lines[@]}"; do
     local vlen
     vlen="$(ab::fmt::visible_len "${line}")"
-    ((vlen > max_len)) && max_len="${vlen}"
+    if ((vlen > max_len)); then
+      max_len="${vlen}"
+    fi
   done
   local inner_width=$((max_len + 2))
   printf '%b╔%s╗%b\n' "${_FMT_CYAN}" "$(printf '%.0s═' $(seq 1 $inner_width))" "${_FMT_RESET}"
@@ -221,7 +225,9 @@ ab::fmt::kv_table() {
   local -a pairs=("$@")
   local i
   for ((i = 0; i < ${#pairs[@]}; i += 2)); do
-    ((${#pairs[$i]} > max_key)) && max_key="${#pairs[$i]}"
+    if ((${#pairs[$i]} > max_key)); then
+      max_key="${#pairs[$i]}"
+    fi
   done
   for ((i = 0; i < ${#pairs[@]}; i += 2)); do
     local k="${pairs[$i]}" v="${pairs[$((i + 1))]:-}"
@@ -254,7 +260,9 @@ ab::fmt::table() {
   done
 
   local ncols="${#headers[@]}"
-  ((ncols == 0)) && return 1
+  if ((ncols == 0)); then
+    return 1
+  fi
 
   # Calculate column widths
   local -a col_widths=()
@@ -267,7 +275,9 @@ ab::fmt::table() {
   for ((j = 0; j < ${#rows[@]}; j++)); do
     local col_idx=$((j % ncols))
     local cell_len="${#rows[$j]}"
-    ((cell_len > col_widths[$col_idx])) && col_widths[$col_idx]="${cell_len}"
+    if ((cell_len > col_widths[$col_idx])); then
+      col_widths[$col_idx]="${cell_len}"
+    fi
   done
 
   # Build separator
@@ -351,7 +361,9 @@ ab::fmt::table_simple() {
   done
 
   local ncols="${#headers[@]}"
-  ((ncols == 0)) && return 1
+  if ((ncols == 0)); then
+    return 1
+  fi
 
   local -a col_widths=()
   local i
@@ -360,7 +372,9 @@ ab::fmt::table_simple() {
   local j
   for ((j = 0; j < ${#rows[@]}; j++)); do
     local col_idx=$((j % ncols))
-    ((${#rows[$j]} > col_widths[$col_idx])) && col_widths[$col_idx]="${#rows[$j]}"
+    if ((${#rows[$j]} > col_widths[$col_idx])); then
+      col_widths[$col_idx]="${#rows[$j]}"
+    fi
   done
 
   # Header
@@ -419,9 +433,13 @@ ab::fmt::columns() {
     local cell
     cell="$(ab::fmt::align_left "${items[$i]}" "${col_width}")"
     printf '%s' "${cell}"
-    (((i + 1) % ncols == 0)) && printf '\n'
+    if (((i + 1) % ncols == 0)); then
+      printf '\n'
+    fi
   done
-  ((${#items[@]} % ncols != 0)) && printf '\n'
+  if ((${#items[@]} % ncols != 0)); then
+    printf '\n'
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -543,7 +561,9 @@ ab::fmt::diff() {
   IFS="${IFS_SAVE}"
 
   local max_lines="${#old_lines[@]}"
-  ((${#new_lines[@]} > max_lines)) && max_lines="${#new_lines[@]}"
+  if ((${#new_lines[@]} > max_lines)); then
+    max_lines="${#new_lines[@]}"
+  fi
 
   local i
   for ((i = 0; i < max_lines; i++)); do

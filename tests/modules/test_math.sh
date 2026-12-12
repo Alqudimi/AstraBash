@@ -71,6 +71,15 @@ printf '\n\033[1;33m── Human Bytes ──\033[0m\n'
 _t_eq "to_human 1024" "1.0KB" "$(ab::math::to_human_bytes 1024)"
 _t_eq "from_human 1KB" "1024" "$(ab::math::from_human_bytes 1KB)"
 
+printf '\n\033── Median (regression: read -ra consumed only the first line) ──\033\n'
+# v2.3.7: median used IFS=newline read -ra which reads ONE line only — every
+# multi-value median was wrong. mapfile now collects all values.
+_t_eq "median of 5 (odd count)" "1048576" "$(ab::math::median 999 1536 1048576 2500000 52428800)"
+_t_eq "median of 2 (even count)" "15" "$(ab::math::median 10 20)"
+_t_eq "median of 4 (even, fractional)" "2.5" "$(ab::math::median 1 2 3 100)"
+_t_eq "median of 1" "42" "$(ab::math::median 42)"
+_t_eq "median unsorted input" "3" "$(ab::math::median 5 1 3)"
+
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

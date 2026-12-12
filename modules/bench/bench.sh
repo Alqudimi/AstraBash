@@ -62,12 +62,20 @@ ab::bench::run() {
     elapsed="$(ab::bench::time_ms "$@")"
     times+=("${elapsed}")
     total=$((total + elapsed))
-    ((elapsed < min)) && min="${elapsed}"
-    ((elapsed > max)) && max="${elapsed}"
+    if ((elapsed < min)); then
+      min="${elapsed}"
+    fi
+    if ((elapsed > max)); then
+      max="${elapsed}"
+    fi
   done
 
   local avg
-  ((iters > 0)) && avg=$((total / iters)) || avg=0
+  if ((iters > 0)); then
+    avg=$((total / iters))
+  else
+    avg=0
+  fi
 
   printf '\033[1;36m[bench] %s\033[0m  iters=%d  min=%dms  max=%dms  avg=%dms  total=%dms\n' \
     "${name}" "${iters}" "${min}" "${max}" "${avg}" "${total}"
@@ -102,8 +110,16 @@ ab::bench::compare() {
   done
 
   local avg_a avg_b
-  ((iters > 0)) && avg_a=$((total_a / iters)) || avg_a=0
-  ((iters > 0)) && avg_b=$((total_b / iters)) || avg_b=0
+  if ((iters > 0)); then
+    avg_a=$((total_a / iters))
+  else
+    avg_a=0
+  fi
+  if ((iters > 0)); then
+    avg_b=$((total_b / iters))
+  else
+    avg_b=0
+  fi
 
   printf '\033[1;36m[bench::compare]\033[0m  iters=%d\n' "${iters}"
   printf '  \033[1m%-20s\033[0m  avg=%dms  total=%dms\n' "${name_a}" "${avg_a}" "${total_a}"
@@ -111,11 +127,19 @@ ab::bench::compare() {
 
   if ((avg_a < avg_b)); then
     local pct
-    ((avg_b > 0)) && pct=$(((avg_b - avg_a) * 100 / avg_b)) || pct=0
+    if ((avg_b > 0)); then
+      pct=$(((avg_b - avg_a) * 100 / avg_b))
+    else
+      pct=0
+    fi
     printf '  \033[0;32m%s is faster by ~%d%%\033[0m\n' "${name_a}" "${pct}"
   elif ((avg_b < avg_a)); then
     local pct
-    ((avg_a > 0)) && pct=$(((avg_a - avg_b) * 100 / avg_a)) || pct=0
+    if ((avg_a > 0)); then
+      pct=$(((avg_a - avg_b) * 100 / avg_a))
+    else
+      pct=0
+    fi
     printf '  \033[0;32m%s is faster by ~%d%%\033[0m\n' "${name_b}" "${pct}"
   else
     printf '  \033[0;33mBoth are equal\033[0m\n'
@@ -130,13 +154,19 @@ ab::bench::stats() {
   shift
   local values=("$@")
   local n="${#values[@]}"
-  ((n == 0)) && return 1
+  if ((n == 0)); then
+    return 1
+  fi
 
   local total=0 min="${values[0]}" max="${values[0]}" v
   for v in "${values[@]}"; do
     total=$((total + v))
-    ((v < min)) && min="${v}"
-    ((v > max)) && max="${v}"
+    if ((v < min)); then
+      min="${v}"
+    fi
+    if ((v > max)); then
+      max="${v}"
+    fi
   done
 
   local avg=$((total / n))

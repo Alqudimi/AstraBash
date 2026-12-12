@@ -75,9 +75,15 @@ ab::progress::bar() {
   local style="${4:-${_AB_PROG_DEFAULT_STYLE}}"
 
   # Clamp value
-  ((value < 0)) && value=0
-  ((max < 1)) && max=1
-  ((value > max)) && value="${max}"
+  if ((value < 0)); then
+    value=0
+  fi
+  if ((max < 1)); then
+    max=1
+  fi
+  if ((value > max)); then
+    value="${max}"
+  fi
 
   local pct=$(((value * 100) / max))
   local filled=$(((value * width) / max))
@@ -193,8 +199,12 @@ ab::progress::update() {
   local id="$1" value="$2"
   local total
   total="$(ab::compat::assoc_get _AB_PROG_TOTAL "${id}")"
-  ((value > total)) && value="${total}"
-  ((value < 0)) && value=0
+  if ((value > total)); then
+    value="${total}"
+  fi
+  if ((value < 0)); then
+    value=0
+  fi
 
   ab::compat::assoc_set _AB_PROG_CURRENT "${id}" "${value}"
 

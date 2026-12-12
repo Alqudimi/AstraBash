@@ -42,7 +42,9 @@ ab::math::pow() {
 
 ab::math::abs() {
   local n="$1"
-  ((n < 0)) && n=$((-n))
+  if ((n < 0)); then
+    n=$((-n))
+  fi
   printf '%d' "${n}"
 }
 
@@ -51,8 +53,12 @@ ab::math::max() { ((${1} > ${2})) && printf '%d' "${1}" || printf '%d' "${2}"; }
 
 ab::math::clamp() {
   local val="$1" lo="$2" hi="$3"
-  ((val < lo)) && val="${lo}"
-  ((val > hi)) && val="${hi}"
+  if ((val < lo)); then
+    val="${lo}"
+  fi
+  if ((val > hi)); then
+    val="${hi}"
+  fi
   printf '%d' "${val}"
 }
 
@@ -125,20 +131,23 @@ ab::math::sum() {
 }
 
 ab::math::avg() {
-  (($# == 0)) && {
+  if (($# == 0)); then
     printf '0'
     return
-  }
+  fi
   local total=0 n
   for n in "$@"; do total=$((total + n)); done
   awk "BEGIN { printf \"%.6g\", ${total}/$# }"
 }
 
 ab::math::median() {
-  local sorted=()
-  # Sort numerically
-  IFS=$'\n' read -ra sorted < <(printf '%d\n' "$@" | sort -n)
+  local -a sorted=()
+  # Sort numerically. mapfile (NOT "read -ra": it consumes only the FIRST
+  # line of the stream, which made every median beyond one value wrong —
+  # fixed in 2.3.7 with a regression assertion in tests/modules/test_math.sh).
+  mapfile -t sorted < <(printf '%d\n' "$@" | sort -n)
   local count="${#sorted[@]}"
+  [[ "${count}" -eq 0 ]] && { printf '0'; return; }
   local mid=$((count / 2))
   if ((count % 2 == 1)); then
     printf '%d' "${sorted[$mid]}"

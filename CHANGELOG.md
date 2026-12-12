@@ -52,6 +52,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   snapshot correctness, CREATE/MODIFY/DELETE with exact paths, bare-id
   capture, predicted-id debounce, stop semantics, and the zombie-liveness
   contract). Full suite: 69/69 green.
+- **`ab::math::median` returned wrong values for any input beyond one
+  value.** It collected values with `IFS=$'\n' read -ra`, but `read -ra`
+  consumes only the FIRST line of a stream — a 5-value median returned
+  sorted[0] (confirmed: `median 999 1536 1048576 2500000 52428800` → 999).
+  Now uses `mapfile -t` and honors an empty input. Five regression
+  assertions added to `tests/modules/test_math.sh` (33 green).
+- **34 `((cond)) && action` set -e landmines converted to if-statements**
+  across table/fmt/bench/progress/math. The false-condition path of such a
+  list returns 1 and — as the last command of a loop body or function —
+  aborted the CALLER's whole script under `set -euo pipefail`. Confirmed
+  empirically: `ab::table::render` killed a 3-column render the first time
+  a row cell was narrower than the header (`((len > cur))` false). This is
+  the same class as the bench_core fix in 2.3.5; the remaining sites in
+  table (2), fmt (10), bench (10), progress (5) and math (5, incl. avg's
+  brace block) are now if-statements. The one-line `min`/`max` ternaries
+  keep their `A || B` form — the trailing `||` branch guarantees rc=0.
 
 ### Documentation
 - (this release ships with the 2.3.7 documentation run — Arabic cookbook,

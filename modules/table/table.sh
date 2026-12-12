@@ -125,7 +125,9 @@ _ab_tbl_col_widths() {
     for i in "${!_hdr_arr[@]}"; do
       local len="${#_hdr_arr[$i]}"
       local cur="${_AB_TBL_WIDTHS_TMP["${i}"]:-0}"
-      ((len > cur)) && _AB_TBL_WIDTHS_TMP["${i}"]="${len}"
+      if ((len > cur)); then
+        _AB_TBL_WIDTHS_TMP["${i}"]="${len}"
+      fi
     done
   fi
 
@@ -136,7 +138,9 @@ _ab_tbl_col_widths() {
       for i in "${!_cell_arr[@]}"; do
         local len="${#_cell_arr[$i]}"
         local cur="${_AB_TBL_WIDTHS_TMP["${i}"]:-0}"
-        ((len > cur)) && _AB_TBL_WIDTHS_TMP["${i}"]="${len}"
+        if ((len > cur)); then
+          _AB_TBL_WIDTHS_TMP["${i}"]="${len}"
+        fi
       done
     done < <(printf '%s' "${rows_raw}" | tr $'\x02' '\n')
   fi
@@ -149,7 +153,9 @@ _ab_tbl_pad() {
   local val="$1" width="$2" align="${3:-left}"
   local vlen="${#val}"
   local pad=$((width - vlen))
-  ((pad < 0)) && pad=0
+  if ((pad < 0)); then
+    pad=0
+  fi
   case "${align}" in
     right) printf '%*s%s' "${pad}" '' "${val}" ;;
     center)
@@ -323,7 +329,9 @@ ab::table::render() {
       if [[ -n "${headers}" ]]; then
         IFS=$'\x01' read -ra hdr_arr <<<"${headers}"
         for i in "${!hdr_arr[@]}"; do
-          ((i > 0)) && printf '  '
+          if ((i > 0)); then
+            printf '  '
+          fi
           local w="${_AB_TBL_WIDTHS_TMP["${i}"]:-4}"
           _ab_tbl_pad "${hdr_arr[$i]}" "${w}" "left"
         done
@@ -334,7 +342,9 @@ ab::table::render() {
         while IFS= read -r row; do
           IFS=$'\x01' read -ra cells <<<"${row}"
           for i in "${!cells[@]}"; do
-            ((i > 0)) && printf '  '
+            if ((i > 0)); then
+              printf '  '
+            fi
             local w="${_AB_TBL_WIDTHS_TMP["${i}"]:-4}"
             local align
             align="$(_ab_tbl_get_align "${id}" "${i}")"
