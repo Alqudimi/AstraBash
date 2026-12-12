@@ -44,6 +44,88 @@ process.stdout.write(r===null||r===undefined ? '' : (typeof r==='object' ? JSON.
 " 2>/dev/null
 }
 
+# Path-based node runner for ab::json::get: the path parts are passed via
+# argv and iterated in JavaScript — NEVER interpolated into the JS source.
+# (An inlined `d['${part}']` allowed a key like `x']; process.exit(1)` or
+# worse to run arbitrary JavaScript — same class as the python injection.)
+_ab_json_run_node_path() {
+  local json="$1"; shift
+  printf '%s' "${json}" | node -e '
+const d = JSON.parse(require("fs").readFileSync("/dev/stdin","utf8"));
+let r = d;
+for (const p of process.argv.slice(1)) {
+  r = r[p];
+}
+process.stdout.write(r===null||r===undefined ? "" : (typeof r==="object" ? JSON.stringify(r) : String(r)));
+' "$@" 2>/dev/null
+}
+
+# Mutation runners (python): data flows through argv (sys.argv), never
+# through string interpolation into the python source. Before the argv
+# refactor, a VALUE like `x'; import os; os.system('touch canary'); 'y'
+# executed arbitrary code inside ab::json::set (verified with a canary
+# file during the 2026-12-13 audit).
+_ab_json_run_set_python() {
+  local json="$1" key="$2" value="$3" py="${4:-python3}"
+  printf '%s' "${json}" | "${py}" -c '
+import sys, json
+data = json.load(sys.stdin)
+data[sys.argv[1]] = sys.argv[2]
+print(json.dumps(data))
+' "${key}" "${value}" 2>/dev/null
+}
+
+_ab_json_run_delete_python() {
+  local json="$1" key="$2" py="${3:-python3}"
+  printf '%s' "${json}" | "${py}" -c '
+import sys, json
+data = json.load(sys.stdin)
+data.pop(sys.argv[1], None)
+print(json.dumps(data))
+' "${key}" 2>/dev/null
+}
+
+_ab_json_run_push_python() {
+  local json="$1" value="$2" py="${3:-python3}"
+  printf '%s' "${json}" | "${py}" -c '
+import sys, json
+data = json.load(sys.stdin)
+data.append(sys.argv[1])
+print(json.dumps(data))
+' "${value}" 2>/dev/null
+}
+
+_ab_json_run_merge_python() {
+  local json1="$1" json2="$2" py="${3:-python3}"
+  "${py}" -c '
+import sys, json
+a = json.loads(sys.argv[1])
+b = json.loads(sys.argv[2])
+a.update(b)
+print(json.dumps(a))
+' "${json1}" "${json2}" 2>/dev/null
+}
+
+# Path-based python runner for ab::json::get: same argv principle. The
+# `[N]` numeric-index form is preserved exactly (regex ^\[([0-9]+)\]$).
+_ab_json_run_python_path() {
+  local json="$1" py="$2"; shift 2
+  printf '%s' "${json}" | "${py}" -c '
+import sys, json
+data = json.load(sys.stdin)
+result = data
+for part in sys.argv[1:]:
+    if part.startswith("[") and part.endswith("]") and part[1:-1].isdigit():
+        result = result[int(part[1:-1])]
+    else:
+        result = result[part]
+if isinstance(result, (dict, list)):
+    print(json.dumps(result))
+else:
+    print("" if result is None else str(result))
+' "$@" 2>/dev/null
+}
+
 # ---------------------------------------------------------------------------
 # Core query
 # ---------------------------------------------------------------------------
@@ -59,26 +141,18 @@ ab::json::get() {
       _ab_json_run_jq "${json}" "${jq_path}"
       ;;
     python3 | python)
-      # Convert dot notation to Python dict access
-      local py_expr="data"
+      # Path parts travel via argv — see _ab_json_run_python_path.
       local part
-      IFS='.' read -ra parts <<<"${key}"
-      for part in "${parts[@]}"; do
-        if [[ "${part}" =~ ^\[([0-9]+)\]$ ]]; then
-          py_expr+="${part}"
-        else
-          py_expr+="['${part}']"
-        fi
-      done
-      _ab_json_run_python "${json}" "${py_expr}" "${backend}"
+      local -a path_parts=()
+      IFS='.' read -ra path_parts <<<"${key}"
+      _ab_json_run_python_path "${json}" "${backend}" "${path_parts[@]}"
       ;;
     node)
-      local js_expr="d"
-      IFS='.' read -ra parts <<<"${key}"
-      for part in "${parts[@]}"; do
-        js_expr+="['${part}']"
-      done
-      _ab_json_run_node "${json}" "${js_expr}"
+      # Path parts travel via argv — see _ab_json_run_node_path.
+      local part
+      local -a path_parts=()
+      IFS='.' read -ra path_parts <<<"${key}"
+      _ab_json_run_node_path "${json}" "${path_parts[@]}"
       ;;
     *)
       # Shell fallback — simple single-level key extraction
@@ -110,7 +184,10 @@ ab::json::query() {
 ab::json::has() {
   local json="$1" key="$2"
   local val
-  val="$(ab::json::get "${json}" "${key}" 2>/dev/null)"
+  # get() legitimately fails on missing keys / invalid JSON (and under
+  # pipefail even the shell-fallback grep does). Rescue so has() answers
+  # "not found" instead of aborting the caller under set -e.
+  val="$(ab::json::get "${json}" "${key}" 2>/dev/null || printf '')"
   [[ -n "${val}" && "${val}" != "null" ]]
 }
 
@@ -119,7 +196,11 @@ ab::json::type() {
   local backend
   backend="$(_ab_json_backend)"
   local target="${json}"
-  [[ -n "${key}" ]] && target="$(ab::json::get "${json}" "${key}")"
+  if [[ -n "${key}" ]]; then
+    # Rescue: get() fails on missing keys — degrade to typing the whole
+    # document instead of aborting under set -e.
+    target="$(ab::json::get "${json}" "${key}" || printf '')"
+  fi
   case "${backend}" in
     jq)
       printf '%s' "${target}" | jq -r 'type' 2>/dev/null
@@ -183,12 +264,7 @@ ab::json::set() {
   case "${backend}" in
     jq) printf '%s' "${json}" | jq --arg v "${value}" ".${key} = \$v" 2>/dev/null ;;
     python3 | python)
-      printf '%s' "${json}" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-d['${key}']='${value}'
-print(json.dumps(d))
-" 2>/dev/null
+      _ab_json_run_set_python "${json}" "${key}" "${value}" "${backend}"
       ;;
     *) printf '%s' "${json}" ;;
   esac
@@ -201,12 +277,7 @@ ab::json::delete() {
   case "${backend}" in
     jq) printf '%s' "${json}" | jq "del(.${key})" 2>/dev/null ;;
     python3 | python)
-      printf '%s' "${json}" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-d.pop('${key}', None)
-print(json.dumps(d))
-" 2>/dev/null
+      _ab_json_run_delete_python "${json}" "${key}" "${backend}"
       ;;
     *) printf '%s' "${json}" ;;
   esac
@@ -219,13 +290,9 @@ ab::json::merge() {
   case "${backend}" in
     jq) jq -s '.[0] * .[1]' <(printf '%s' "${json1}") <(printf '%s' "${json2}") 2>/dev/null ;;
     python3 | python)
-      python3 -c "
-import json
-a=json.loads('''${json1}''')
-b=json.loads('''${json2}''')
-a.update(b)
-print(json.dumps(a))
-" 2>/dev/null
+      # json1/json2 travel via argv — the old triple-quoted interpolation
+      # let JSON content escape the python string and run code.
+      _ab_json_run_merge_python "${json1}" "${json2}" "${backend}"
       ;;
     *) printf '%s' "${json1}" ;;
   esac
@@ -238,12 +305,7 @@ ab::json::array_push() {
   case "${backend}" in
     jq) printf '%s' "${json}" | jq --arg v "${value}" '. += [$v]' 2>/dev/null ;;
     python3 | python)
-      printf '%s' "${json}" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-d.append('${value}')
-print(json.dumps(d))
-" 2>/dev/null
+      _ab_json_run_push_python "${json}" "${value}" "${backend}"
       ;;
     *) printf '%s' "${json}" ;;
   esac
@@ -323,14 +385,18 @@ ab::json::to_env() {
       local key val
       while IFS='=' read -r key val; do
         [[ -z "${key}" ]] && continue
-        export "${prefix}${key^^}"="${val}"
+        # Dashes/dots in keys are invalid shell identifiers — warn+skip
+        # instead of aborting the caller under set -e.
+        export "${prefix}${key^^}"="${val}" 2>/dev/null ||
+          printf '[json] WARN: cannot export invalid identifier: %s\n' "${key}" >&2
       done < <(printf '%s' "${json}" | jq -r 'to_entries[] | "\(.key)=\(.value)"' 2>/dev/null)
       ;;
     python3 | python)
       local key val
       while IFS='=' read -r key val; do
         [[ -z "${key}" ]] && continue
-        export "${prefix}${key^^}"="${val}"
+        export "${prefix}${key^^}"="${val}" 2>/dev/null ||
+          printf '[json] WARN: cannot export invalid identifier: %s\n' "${key}" >&2
       done < <(printf '%s' "${json}" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)
@@ -349,7 +415,9 @@ ab::json::from_env() {
     [[ "${var}" != "${prefix}"* ]] && continue
     local key="${var#${prefix}}"
     local val="${!var}"
-    result="$(ab::json::set "${result}" "${key,,}" "${val}")"
+    # set() can fail (invalid JSON under construction, unsupported value);
+    # keep the previous result instead of aborting under set -e.
+    result="$(ab::json::set "${result}" "${key,,}" "${val}" 2>/dev/null || printf '%s' "${result}")"
   done < <(env | grep "^${prefix}" | cut -d'=' -f1)
   printf '%s' "${result}"
 }
