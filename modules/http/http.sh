@@ -241,12 +241,18 @@ ab::http::upload() {
 # ---------------------------------------------------------------------------
 
 ab::http::url_encode() {
-  local str="$1" encoded="" i char
+  local str="$1" encoded="" i byte
+  # Byte-wise iteration under LC_ALL=C so multi-byte UTF-8 characters encode
+  # to their correct %XX byte sequence. The previous codepoint-wise loop fed
+  # whole codepoints to printf %02X and emitted malformed %XXX tokens for any
+  # non-ASCII character (confirmed: "ab-arabic" -> %623%628 instead of
+  # %D8%A3%D8%A8) — fixed in 2.3.7.
+  local LC_ALL=C
   for ((i = 0; i < ${#str}; i++)); do
-    char="${str:$i:1}"
-    case "${char}" in
-      [a-zA-Z0-9._~-]) encoded+="${char}" ;;
-      *) encoded+="$(printf '%%%02X' "'${char}")" ;;
+    byte="${str:$i:1}"
+    case "${byte}" in
+      [a-zA-Z0-9._~-]) encoded+="${byte}" ;;
+      *) encoded+="$((printf '%%%02X' "'${byte}") 2>/dev/null)"
     esac
   done
   printf '%s' "${encoded}"
