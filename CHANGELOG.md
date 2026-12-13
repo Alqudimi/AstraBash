@@ -6,6 +6,65 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.9] — 2026-12-14
+
+### Security
+- **jq filter injection in `ab::json::get` / `set` / `delete` (high).** The 2.3.8 fix
+  closed the python/node paths but left the jq backend interpolating the caller's key
+  into filter text (`.${key}`, `del(.${key})`) — misclassified as "residual (low)" in
+  the 2.3.8 notes. Canaries proved it: a key like `zzz // $ENV.HOME` executed as an
+  arbitrary jq expression and printed the environment value; `del('keep, .a')` deleted
+  keys the caller never named; any jq build shipping the `system()` builtin turns the
+  same vector into command execution. Keys are now split into path parts and passed as
+  jq `--args` positional arguments, walked with `getpath` / `setpath` / `delpaths`
+  (dots split; a standalone `[N]` part is a numeric index — the documented bracket
+  form). Keys reach jq as data, never as filter text.
+- **Arbitrary code execution via `ab::json::array_get` on the python backend
+  (critical).** The index was interpolated into python source
+  (`json.load(sys.stdin)[${idx}]`); `0 or __import__("os").system("touch canary")`
+  executed code (canary file created during the 2026-12-14 audit). The index must now
+  be a plain integer (`^-?[0-9]+$`, validated before any backend dispatch) and travels
+  via argv / jq `--argjson` only.
+- **Source injection via `ab::json::pretty` indent (high).** The indent value was
+  interpolated into python and node source. It must now be a non-negative integer
+  (validated once, before dispatch) and travels via argv on both interpreters.
+
+### Fixed
+- **`modules/arr` sort family silently dropped every element but the first (critical
+  data loss).** `sort`, `sort_desc`, `sort_by` fed multi-line output into one
+  `read -ra`, which consumes a single line — sorting `(banana apple cherry)` produced
+  `(apple)`. The old test asserted only the first element and passed. All three now
+  collect every line; empty arrays stay truly empty (no phantom `""` element). Tests
+  assert full arrays.
+- **`ab::arr::split` never split single-line input.** Its while-read loop produced one
+  element per line — `"x=1,y=2"` stayed a single element. Now a `read -ra` with
+  `IFS=${delim}` (empty fields preserved; trailing delimiter adds no trailing empty;
+  empty input → empty array).
+- **`ab::arr::random` aborted the caller on an empty array** — `$((RANDOM % 0))` is a
+  division by zero and killed scripts under `set -e`. Now warns and returns 1.
+- **`ab::arr::map` / `ab::arr::reduce` callback failures are deterministic now.** The
+  outcome previously depended on the caller's context (silently tolerated inside
+  `||`/`if`, caller-killing in a plain `x="$(map …)"`). Explicit rc capture: the
+  callback's rc propagates, partial results survive, the caller never aborts (same
+  contract as `task::reduce` since 2.3.6). Documented in `docs/api/modules/arr.md`.
+- **`ab::file::backup` aborted on an unwritable backup directory** (`mkdir`/`cp`
+  unguarded under `set -e`). Now fails clean with rc=1 and a typed
+  `ERR_FILE_NOT_WRITABLE` error; the timestamp read is rescued.
+
+### Documentation
+- **`docs/api/modules/arr.md` rebuilt on the real API.** Removed nine phantom
+  functions that never existed (`length`, `get`, `set`, `map_into`, `filter_into`,
+  `each`, `sort_num`, `to_lines`, `sum`/`min`/`max`/`avg`), documented the 32 real
+  functions with executed examples, corrected `sort_by` (a MODE, not a key function),
+  documented the map/reduce callback-failure contract and the subshell caveat for
+  in-place operations. Every example was executed against 2.3.9 before publishing.
+- `docs/api/modules/json.md` Security Notes updated for 2.3.9 (jq backend closed;
+  the 2.3.8 "residual (low)" claim corrected).
+- `docs/security/audit-log.md`: Audit 4 section with all of the above, canary evidence
+  included.
+
+---
+
 ## [2.3.8] — 2026-12-13
 
 ### Security
