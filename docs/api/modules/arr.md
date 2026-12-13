@@ -1,339 +1,366 @@
 # arr — Array Utilities
 
-The `arr` module provides array manipulation: filtering, mapping, sorting, searching, set operations, and transformation.
+The `arr` module provides pure-bash array manipulation: queries, in-place mutation, slicing, sorting, joining/splitting, functional helpers (filter/map/reduce), set operations, and misc utilities.
 
 ```bash
 ab::import arr
 ```
 
----
-
-## Basic Operations
-
-### `ab::arr::length ARRAY_VAR`
-
-Print array length.
-
-```bash
-declare -a ITEMS=("a" "b" "c")
-ab::arr::length ITEMS   # → 3
-```
-
-### `ab::arr::push ARRAY_VAR VALUE...`
-
-Append one or more values.
-
-```bash
-ab::arr::push ITEMS "d" "e"
-```
-
-### `ab::arr::pop ARRAY_VAR`
-
-Remove and print the last element.
-
-```bash
-LAST="$(ab::arr::pop ITEMS)"
-```
-
-### `ab::arr::shift ARRAY_VAR`
-
-Remove and print the first element.
-
-```bash
-FIRST="$(ab::arr::shift ITEMS)"
-```
-
-### `ab::arr::get ARRAY_VAR INDEX`
-
-Get element by 0-based index (supports negative indexing from end).
-
-```bash
-ab::arr::get ITEMS 0    # → first element
-ab::arr::get ITEMS -1   # → last element
-```
-
-### `ab::arr::set ARRAY_VAR INDEX VALUE`
-
-Set element at index.
-
-```bash
-ab::arr::set ITEMS 0 "new_first"
-```
+> **How to read this page.** Functions that take an *array variable name*
+> mutate that array **in place** in the current shell. Functions that
+> "print" write their result to stdout (capture with `x="$(...)"`).
+> **In-place changes are lost if you call the function inside a command
+> substitution** — `sorted=($(ab::arr::sort A))` runs in a subshell and
+> discards the mutation; call `ab::arr::sort A` directly instead.
 
 ---
 
-## Search
+## Query
 
 ### `ab::arr::contains ARRAY_VAR VALUE`
 
-Exit 0 if VALUE is in the array.
+Return 0 if VALUE is an element, 1 otherwise.
 
 ```bash
-FRUITS=("apple" "banana" "cherry")
-ab::arr::contains FRUITS "banana"  # → 0 (true)
-ab::arr::contains FRUITS "grape"   # → 1 (false)
+FRUITS=(apple banana cherry)
+ab::arr::contains FRUITS banana && echo "yes"   # → yes
 ```
 
 ### `ab::arr::index_of ARRAY_VAR VALUE`
 
-Print the first index of VALUE, or -1 if not found.
+Print the 0-based index of the first occurrence, or `-1` when missing
+(always rc 0).
 
 ```bash
-ab::arr::index_of FRUITS "banana"  # → 1
-ab::arr::index_of FRUITS "grape"   # → -1
+ab::arr::index_of FRUITS cherry   # → 2
+ab::arr::index_of FRUITS kiwi     # → -1
 ```
 
-### `ab::arr::find ARRAY_VAR PREDICATE_FUNCTION`
+### `ab::arr::count ARRAY_VAR`
 
-Print the first element matching PREDICATE_FUNCTION.
+Print the number of elements.
 
 ```bash
-is_long() { [[ "${#1}" -gt 5 ]]; }
-ab::arr::find FRUITS is_long  # → banana
+ab::arr::count FRUITS   # → 3
 ```
 
----
+### `ab::arr::first ARRAY_VAR` / `ab::arr::last ARRAY_VAR`
 
-## Transformation
-
-### `ab::arr::map ARRAY_VAR FUNCTION`
-
-Apply FUNCTION to each element. Prints transformed elements line by line.
+Print the first / last element (empty output for an empty array).
 
 ```bash
-to_upper() { ab::str::upper "$1"; }
-ab::arr::map FRUITS to_upper
-# → APPLE
-# → BANANA
-# → CHERRY
-```
-
-### `ab::arr::map_into ARRAY_VAR FUNCTION OUT_ARRAY_VAR`
-
-Map into a new array variable.
-
-```bash
-ab::arr::map_into FRUITS to_upper UPPER_FRUITS
-printf '%s\n' "${UPPER_FRUITS[@]}"
-```
-
-### `ab::arr::filter ARRAY_VAR PREDICATE_FUNCTION`
-
-Print elements matching PREDICATE_FUNCTION.
-
-```bash
-is_long() { [[ "${#1}" -gt 5 ]]; }
-ab::arr::filter FRUITS is_long   # → banana, cherry
-```
-
-### `ab::arr::filter_into ARRAY_VAR PREDICATE_FUNCTION OUT_ARRAY_VAR`
-
-Filter into a new array variable.
-
-```bash
-ab::arr::filter_into FRUITS is_long LONG_FRUITS
-```
-
-### `ab::arr::reduce ARRAY_VAR FUNCTION INITIAL`
-
-Reduce array to a single value.
-
-```bash
-add() { printf '%d' "$(( $1 + $2 ))"; }
-NUMS=(1 2 3 4 5)
-ab::arr::reduce NUMS add 0   # → 15
-
-max() { [[ "$1" -ge "$2" ]] && printf '%d' "$1" || printf '%d' "$2"; }
-ab::arr::reduce NUMS max 0   # → 5
-```
-
-### `ab::arr::each ARRAY_VAR FUNCTION`
-
-Call FUNCTION for each element (no output collection).
-
-```bash
-print_item() { ab::log::info "  - $1"; }
-ab::arr::each FRUITS print_item
+ab::arr::first FRUITS   # → apple
+ab::arr::last FRUITS    # → cherry
 ```
 
 ---
 
-## Sorting
+## Mutation (in place)
 
-### `ab::arr::sort ARRAY_VAR`
+### `ab::arr::push ARRAY_VAR VALUE`
 
-Sort elements alphabetically in place.
+Append VALUE.
 
 ```bash
-ITEMS=("banana" "apple" "cherry")
-ab::arr::sort ITEMS
-printf '%s\n' "${ITEMS[@]}"
-# → apple
-# → banana
-# → cherry
+ab::arr::push FRUITS kiwi   # FRUITS=(apple banana cherry kiwi)
 ```
 
-### `ab::arr::sort_desc ARRAY_VAR`
+### `ab::arr::pop ARRAY_VAR`
 
-Sort in reverse alphabetical order.
-
-### `ab::arr::sort_num ARRAY_VAR`
-
-Numeric sort.
+Remove the last element.
 
 ```bash
-NUMS=(10 2 30 5)
-ab::arr::sort_num NUMS
-printf '%s\n' "${NUMS[@]}"
-# → 2
-# → 5
-# → 10
-# → 30
+ab::arr::pop FRUITS   # FRUITS=(apple banana cherry)
 ```
 
-### `ab::arr::sort_by ARRAY_VAR KEY_FUNCTION`
+### `ab::arr::shift ARRAY_VAR` / `ab::arr::unshift ARRAY_VAR VALUE`
 
-Sort by a computed key.
-
-```bash
-by_length() { printf '%d' "${#1}"; }
-ab::arr::sort_by FRUITS by_length
-# → apple (5)
-# → banana (6)
-# → cherry (6)
-```
-
----
-
-## Set Operations
-
-### `ab::arr::unique ARRAY_VAR`
-
-Remove duplicate elements (preserves order).
+Remove the first element / prepend VALUE.
 
 ```bash
-VALS=("a" "b" "a" "c" "b")
-ab::arr::unique VALS
-printf '%s\n' "${VALS[@]}"
-# → a b c
-```
-
-### `ab::arr::union ARRAY_VAR_A ARRAY_VAR_B`
-
-Print all unique elements from both arrays.
-
-```bash
-A=("a" "b" "c")
-B=("b" "c" "d")
-ab::arr::union A B   # → a b c d
-```
-
-### `ab::arr::intersect ARRAY_VAR_A ARRAY_VAR_B`
-
-Print elements present in both arrays.
-
-```bash
-ab::arr::intersect A B   # → b c
-```
-
-### `ab::arr::diff ARRAY_VAR_A ARRAY_VAR_B`
-
-Print elements in A but not in B.
-
-```bash
-ab::arr::diff A B   # → a
-```
-
----
-
-## Slicing
-
-### `ab::arr::slice ARRAY_VAR START [END]`
-
-Print elements from START to END (0-based, exclusive END).
-
-```bash
-ITEMS=("a" "b" "c" "d" "e")
-ab::arr::slice ITEMS 1 4   # → b c d
-ab::arr::slice ITEMS 2     # → c d e (to end)
-```
-
-### `ab::arr::first ARRAY_VAR [N]`
-
-Print first N elements (default: 1).
-
-```bash
-ab::arr::first ITEMS 3   # → a b c
-```
-
-### `ab::arr::last ARRAY_VAR [N]`
-
-Print last N elements (default: 1).
-
-```bash
-ab::arr::last ITEMS 2   # → d e
+ab::arr::shift FRUITS          # FRUITS=(banana cherry)
+ab::arr::unshift FRUITS apple  # FRUITS=(apple banana cherry)
 ```
 
 ### `ab::arr::reverse ARRAY_VAR`
 
-Reverse elements in place.
+Reverse the element order.
 
 ```bash
-ab::arr::reverse ITEMS
-printf '%s\n' "${ITEMS[@]}"  # → e d c b a
+ab::arr::reverse FRUITS   # FRUITS=(cherry banana apple)
+```
+
+### `ab::arr::unique ARRAY_VAR`
+
+Keep the first occurrence of every distinct element, preserving order.
+
+```bash
+TAGS=(a b a c b)
+ab::arr::unique TAGS      # TAGS=(a b c)
+```
+
+### `ab::arr::flatten ARRAY_VAR`
+
+Split every element on whitespace (unquoted word splitting) and collect
+all words as elements — a shallow flatten of string elements.
+
+```bash
+NESTED=("p q" "r s")
+ab::arr::flatten NESTED   # NESTED=(p q r s)
 ```
 
 ---
 
-## Joining and Splitting
+## Slice / splice
 
-### `ab::arr::join ARRAY_VAR DELIMITER`
+### `ab::arr::slice ARRAY_VAR START [LENGTH]`
 
-Join array elements into a single string.
+Print elements from START, up to LENGTH of them (all remaining when
+omitted). Prints one element per line.
 
 ```bash
-PARTS=("usr" "local" "bin")
-ab::arr::join PARTS "/"   # → usr/local/bin
-
-WORDS=("hello" "world")
-ab::arr::join WORDS ", "  # → hello, world
+NUMS=(0 1 2 3 4)
+ab::arr::slice NUMS 1 2   # → 1
+                          # → 2
+ab::arr::slice NUMS 2     # → 2
+                          # → 3
+                          # → 4
 ```
 
-### `ab::arr::to_lines ARRAY_VAR`
+### `ab::arr::splice ARRAY_VAR START DELETE_COUNT [VALUE...]`
 
-Print each element on its own line.
+In place: remove DELETE_COUNT elements at START and insert the
+remaining VALUEs there.
 
 ```bash
-ab::arr::to_lines FRUITS
-# → apple
-# → banana
-# → cherry
+A=(1 2 3 4 5)
+ab::arr::splice A 1 2 X Y   # A=(1 X Y 4 5)
 ```
 
 ---
 
-## Statistics
+## Sorting (in place)
 
-### `ab::arr::sum ARRAY_VAR`
+> **Since 2.3.9** the sort family preserves every element. Previously a
+> single `read -ra` captured only the first line and silently dropped
+> the rest — `(banana apple cherry)` sorted down to `(apple)`.
 
-Sum all numeric elements.
+### `ab::arr::sort ARRAY_VAR`
+
+Ascending lexicographic sort.
 
 ```bash
+S=(banana apple cherry)
+ab::arr::sort S   # S=(apple banana cherry)
+```
+
+### `ab::arr::sort_desc ARRAY_VAR`
+
+Descending lexicographic sort.
+
+```bash
+ab::arr::sort_desc S   # S=(cherry banana apple)
+```
+
+### `ab::arr::sort_by ARRAY_VAR [MODE]`
+
+Sort by MODE — not a key function. MODE is one of:
+
+| MODE | Meaning |
+|------|---------|
+| `alpha` (default) | lexicographic ascending (same as `sort`) |
+| `num` / `numeric` | numeric ascending (`sort -n`) |
+| `rnum` | numeric descending (`sort -rn`) |
+
+```bash
+N=(30 10 20)
+ab::arr::sort_by N num   # N=(10 20 30)
+ab::arr::sort_by N rnum  # N=(30 20 10)
+```
+
+---
+
+## Join / split
+
+### `ab::arr::join ARRAY_VAR [DELIMITER]`
+
+Print all elements joined by DELIMITER (default `,`).
+
+```bash
+JOIN_ARR=(a b c)
+ab::arr::join JOIN_ARR ","     # → a,b,c
+ab::arr::join JOIN_ARR " "     # → a b c
+```
+
+### `ab::arr::split INPUT [DELIMITER] ARRAY_VAR`
+
+Split INPUT on DELIMITER (default space) into a new array. Empty fields
+between delimiters are preserved; a trailing delimiter adds no trailing
+empty element; empty input yields an empty array.
+
+```bash
+ab::arr::split "a b c" " " WORDS       # WORDS=(a b c)
+ab::arr::split "x=1,y=2" "," PAIRS     # PAIRS=(x=1 y=2)
+ab::arr::split "a,,b" "," WITH_EMPTY   # WITH_EMPTY=(a "" b)
+```
+
+---
+
+## Functional — filter, map, reduce
+
+All three take **function names** (not strings) as callbacks.
+
+### `ab::arr::filter ARRAY_VAR PREDICATE_FUNCTION [RESULT_ARRAY_NAME]`
+
+Keep elements for which PREDICATE_FUNCTION returns 0. Mutates the array
+in place, or writes a separate array when RESULT_ARRAY_NAME is given.
+A failing predicate simply means "not kept" — it never aborts.
+
+```bash
+is_long() { [[ "${#1}" -gt 5 ]]; }
+FRUITS=(apple banana cherry kiwi)
+ab::arr::filter FRUITS is_long   # FRUITS=(banana cherry)
+```
+
+### `ab::arr::map ARRAY_VAR FUNCTION [RESULT_ARRAY_NAME]`
+
+Transform every element with FUNCTION (FUNCTION must print the new
+value). Mutates in place, or writes a separate array when
+RESULT_ARRAY_NAME is given.
+
+```bash
+to_upper() { ab::str::upper "$1"; }
+ab::arr::map FRUITS to_upper   # FRUITS=(BANANA CHERRY)
+```
+
+> **Callback failure (since 2.3.9):** if FUNCTION fails (non-zero rc),
+> `map` stops, assigns the elements mapped so far into the result array,
+> and returns the callback's rc — it never aborts the caller under
+> `set -e` (same contract as `ab::task::reduce`).
+
+```bash
+process() { printf '%s' "$1"; [[ "$1" != skip-me ]]; }
+ITEMS=(ok skip-me never-reached)
+ab::arr::map ITEMS process || printf 'callback failed with rc=%d\n' "$?"
+# → callback failed with rc=1
+# ITEMS now: ("ok" "")   — "never-reached" was never mapped
+```
+
+### `ab::arr::reduce ARRAY_VAR FUNCTION INITIAL`
+
+Fold left with FUNCTION(accumulator, element); prints the final value.
+
+```bash
+add() { printf '%d' "$(( $1 + $2 ))"; }
 NUMS=(1 2 3 4 5)
-ab::arr::sum NUMS   # → 15
+ab::arr::reduce NUMS add 0        # → 15
+
+max() { [[ "$1" -ge "$2" ]] && printf '%d' "$1" || printf '%d' "$2"; }
+ab::arr::reduce NUMS max 0        # → 5
 ```
 
-### `ab::arr::min ARRAY_VAR`
+> **Callback failure (since 2.3.9):** if FUNCTION fails, `reduce` prints
+> the last accumulated value and returns the callback's rc — the caller
+> is never aborted under `set -e`.
 
-Print minimum numeric value.
+### `ab::arr::find ARRAY_VAR PREDICATE_FUNCTION`
 
-### `ab::arr::max ARRAY_VAR`
+Print the first element for which PREDICATE_FUNCTION returns 0 (rc 0);
+return 1 when nothing matches.
 
-Print maximum numeric value.
+```bash
+is_odd() { (( $1 % 2 == 1 )); }
+NUMS=(2 4 5 6)
+ab::arr::find NUMS is_odd   # → 5
+```
 
-### `ab::arr::avg ARRAY_VAR`
+### `ab::arr::every ARRAY_VAR PREDICATE_FUNCTION` / `ab::arr::some ARRAY_VAR PREDICATE_FUNCTION`
 
-Print average of numeric elements.
+`every` returns 0 when ALL elements match; `some` returns 0 when AT
+LEAST ONE matches.
+
+```bash
+ab::arr::every NUMS is_odd || echo "not all odd"
+ab::arr::some NUMS is_odd && echo "at least one odd"
+```
+
+---
+
+## Set operations
+
+All three write a RESULT array; the inputs are never modified.
+
+### `ab::arr::intersect A B RESULT`
+
+Elements present in both A and B (duplicates in A produce duplicates in
+RESULT).
+
+```bash
+A=(a b c) B=(b c d)
+ab::arr::intersect A B INTER   # INTER=(b c)
+```
+
+### `ab::arr::union A B RESULT`
+
+All elements of A then B, deduplicated.
+
+```bash
+ab::arr::union A B UNI   # UNI=(a b c d)
+```
+
+### `ab::arr::diff A B RESULT`
+
+Elements of A that do not appear in B.
+
+```bash
+ab::arr::diff A B DIF   # DIF=(a)
+```
+
+---
+
+## Misc
+
+### `ab::arr::chunk ARRAY_VAR SIZE`
+
+Print elements in groups of SIZE, one group per line, space-joined.
+
+```bash
+G=(1 2 3 4 5)
+ab::arr::chunk G 2
+# → 1 2
+# → 3 4
+# → 5
+```
+
+### `ab::arr::zip A B`
+
+Print pairwise `a b` lines for indices `0..min(len)-1`.
+
+```bash
+X=(a b) Y=(x y z)
+ab::arr::zip X Y
+# → a x
+# → b y
+```
+
+### `ab::arr::shuffle ARRAY_VAR`
+
+Random permutation, in place (Fisher–Yates over `$RANDOM`).
+
+```bash
+ab::arr::shuffle S
+```
+
+### `ab::arr::random ARRAY_VAR`
+
+Print one random element.
+
+```bash
+PICK="$(ab::arr::random S)"
+```
+
+> **Since 2.3.9:** an empty array returns rc 1 with a warning instead of
+> triggering a division-by-zero abort under `set -e`.
 
 ---
 
@@ -343,38 +370,34 @@ Print average of numeric elements.
 #!/usr/bin/env bash
 set -euo pipefail
 source astrabash.sh
-ab::import arr log file str
+ab::import arr log str
 
 # Collect files
 declare -a ALL_FILES
 mapfile -t ALL_FILES < <(find /data -name "*.csv")
 
-# Filter out empty files
-is_nonempty() { [[ "$(wc -l < "$1")" -gt 1 ]]; }
-ab::arr::filter_into ALL_FILES is_nonempty FILES
+# Keep only non-empty files (mutates in place)
+is_nonempty() { [[ -s "$1" ]]; }
+ab::arr::filter ALL_FILES is_nonempty FILES
 
-# Sort by name
+# Sort by name, in place
 ab::arr::sort FILES
 
-ab::log::info "Processing $(ab::arr::length FILES) non-empty CSV files"
+ab::log::info "Processing $(ab::arr::count FILES) non-empty CSV files"
 
-# Process each
-process_csv() {
-  local f="$1"
-  ab::log::info "  → $(basename "${f}"): $(wc -l < "${f}") rows"
-}
-ab::arr::each FILES process_csv
-
-# Get unique directories
+# Unique parent directories — map prints the new value per element
 get_dir() { dirname "$1"; }
 declare -a DIRS
-ab::arr::map_into FILES get_dir DIRS
+ab::arr::map FILES get_dir DIRS
 ab::arr::unique DIRS
 
-ab::log::info "Directories: $(ab::arr::length DIRS)"
-ab::arr::to_lines DIRS | while IFS= read -r dir; do
+# Single line, comma-separated
+ab::log::info "Directories: $(ab::arr::join DIRS ", ")"
+
+# Per-directory logging (each = plain loop over the array)
+while IFS= read -r dir; do
   ab::log::info "  ${dir}"
-done
+done < <(printf '%s\n' "${DIRS[@]}")
 ```
 
 ---
@@ -382,5 +405,5 @@ done
 ## See Also
 
 - [str module](str.md) — string operations (often used together with arr)
-- [task module](../index.md#task) — parallel processing of array items
+- [task module](task.md) — parallel processing of array items
 - [math module](math.md) — numeric operations on array elements

@@ -79,8 +79,9 @@ over `d`). Falls back to echoing the input when no backend exists.
 > **Security contract (2.3.8):** `query` is BY DESIGN an arbitrary-code
 > interface — the expression is executed as-is, exactly like a jq filter
 > you would type yourself. Never pass untrusted strings to `query`. The
-> other functions (`get`/`set`/`delete`/`array_push`/`merge`) are safe
-> with untrusted data since 2.3.8 (see *Security* below).
+> other functions (`get`/`set`/`delete`/`array_push`/`merge` since 2.3.8;
+> `array_get`/`pretty` since 2.3.9) are safe with untrusted data (see
+> *Security* below).
 
 ```bash
 ab::json::query "${DATA}" '.addr | to_entries[] | .key'   # → city
@@ -212,20 +213,33 @@ newline'
 
 ---
 
-## Security Notes (2.3.8)
+## Security Notes (2.3.9)
 
 - **Untrusted data is safe** in `get`, `set`, `delete`, `array_push`,
-  `merge`, `to_env`, `from_env`: keys/values travel via argv
-  (`sys.argv` / `process.argv`), never interpolated into interpreter
-  source. Before 2.3.8, a value like `x'; import os; os.system('…'); 'y`
+  `merge`, `to_env`, `from_env`, `array_get`, `pretty`: keys/values/paths
+  travel via argv (`sys.argv` / `process.argv`) or jq `--args` positional
+  arguments — never interpolated into interpreter source or filter text.
+  Before 2.3.8, a value like `x'; import os; os.system('…'); 'y`
   executed arbitrary code on the python backend (verified with a canary
   file during the 2026-12-13 audit — see
-  [audit log](../security/audit-log.md)).
+  [audit log](../../security/audit-log.md)).
+- **Since 2.3.9 the jq backend is closed too.** The earlier "residual
+  (low)" note was wrong: interpolating the key into a jq filter
+  (`.${key}`) is expression injection — a key like
+  `zzz // $ENV.HOME` printed the environment value (canary-verified
+  2026-12-14), and any jq build shipping the `system()` builtin turns
+  the same vector into command execution. `get`/`set`/`delete` now split
+  the key into path parts and walk them with `getpath`/`setpath`/
+  `delpaths` over `--args` (dots split; a standalone `[N]` part is a
+  numeric index — the documented bracket form).
+- **`array_get` takes a plain integer only** and passes it via
+  `--argjson`/argv — before 2.3.9 the index was interpolated into the
+  python source, where `0 or __import__("os").system("touch canary")`
+  executed code (canary-verified 2026-12-14).
+- **`pretty` takes a non-negative integer indent only** — the indent
+  value used to be interpolated into python/node source.
 - **`query` is the one deliberate exception** — an arbitrary-expression
   interface for trusted expressions only.
-- **Residual (low):** on the jq backend, KEYs are interpolated into jq
-  filter strings (`.${key}`). jq is declarative with no side effects, so
-  the worst case is a clean failure (rc 1), not code execution.
 
 ---
 
@@ -267,4 +281,4 @@ backend) before publishing.
 - [http module](http.md) — HTTP client for fetching JSON APIs
 - [store module](store_advanced.md) — key-value caching of JSON responses
 - [template module](template.md) — render JSON data into text templates
-- [Security audit log](../security/audit-log.md) — the 2.3.8 injection fixes
+- [Security audit log](../../security/audit-log.md) — the 2.3.8 injection fixes

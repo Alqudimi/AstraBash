@@ -212,6 +212,65 @@ full re-review of the json backend runners.
   dead-holder degradation, EXIT-trap cleanup). 10 concurrent spawns →
   10 unique ids (regression test).
 
+## FIXED (follow-up round, 2026-12-14 — Audit 4, scope: regression review of 2.3.8 + arr/file)
+
+The scheduled test run re-reviewed the 2.3.8 injection fix and found it
+incomplete, then audited `modules/arr` and `modules/file`. Everything below
+was confirmed with executable canaries before fixing.
+
+- **jq filter injection in `ab::json::get` / `set` / `delete` (high).**
+  The 2.3.8 fix closed the python/node paths but left the jq branch
+  interpolating the caller's key straight into filter text (`.${key}`,
+  `del(.${key})`). The 2.3.8 release note had classified this "residual
+  (low)" — that judgment was wrong. Verified locally: the key
+  `zzz // $ENV.HOME` executed as an arbitrary jq expression and printed
+  `$HOME` (environment exfiltration); `del('keep, .a')` deleted keys the
+  caller never named (arbitrary `delpaths`); on jq builds that ship the
+  `system()` builtin the same vector is command execution. Fix: keys are
+  split into path parts and passed via jq `--args` positional arguments;
+  `getpath`/`setpath`/`delpaths` walk them (dots split, standalone `[N]`
+  parts numeric — the documented bracket form). Keys reach jq as data.
+- **Python source injection in `ab::json::array_get` (critical).**
+  The index was interpolated into python source
+  (`json.load(sys.stdin)[${idx}]`); the payload
+  `0 or __import__("os").system("touch canary")` executed code — canary
+  file created during this audit. Same class 2.3.8 fixed for set/delete/
+  push/merge/get but missed here. Fix: the index must be a plain integer
+  (`^-?[0-9]+$`, checked before any backend dispatch) and travels via
+  argv / `--argjson` only.
+- **Source injection via `ab::json::pretty` indent (high).** The indent
+  argument was interpolated into python source and node source; the
+  payload `(1 if False else __import__('os').system('touch canary'))` is
+  valid in the exact construction the module builds (verified against
+  the raw construction; the module path requires a python/node backend).
+  Fix: non-negative-integer guard before dispatch; indent travels via
+  argv (`int(sys.argv[1])` / `parseInt(process.argv[1])`).
+- **`modules/arr` sort family silently dropped every element but the
+  first (critical data loss).** `sort`, `sort_desc` and `sort_by` fed
+  multi-line output into ONE `read -ra` — `read` consumes a single line,
+  so sorting `(banana apple cherry)` produced `(apple)`. The old test
+  asserted only the first element and passed. Fix: while-read loop that
+  collects every line; empty arrays stay truly empty (no phantom `""`
+  element). Full-array regression tests added.
+- **`ab::arr::split` never split single-line input (high).** The
+  while-read loop yields one element per LINE, so `"x=1,y=2"` stayed one
+  element. Fix: `read -ra` with `IFS=${delim}` (empty fields preserved,
+  trailing delimiter adds no trailing empty, empty input → empty array).
+- **`ab::arr::random` aborted the caller on an empty array (medium).**
+  `$((RANDOM % 0))` is a division by zero — killed the caller under
+  `set -e` (script-level death, confirmed). Fix: warn + rc 1.
+- **`ab::arr::map` / `ab::arr::reduce` callback behavior was
+  caller-context dependent (medium).** Called inside `||`/`if`, bash
+  suppresses `set -e` for the whole function (callback failure silently
+  tolerated); called as a plain `x="$(map ...)"` assignment it killed
+  the caller. Fix: explicit rc capture — the callback's rc propagates,
+  partial results are assigned/printed, the caller never aborts (same
+  contract `task::reduce` has had since 2.3.6). Documented in
+  `docs/api/modules/arr.md`.
+- **`ab::file::backup` aborted on an unwritable backup dir (medium).**
+  `mkdir`/`cp` ran unguarded under `set -e`. Fix: clean rc=1 with a
+  typed `ERR_FILE_NOT_WRITABLE` error; the timestamp read is rescued.
+
 ## Recommendations (next runs)
 
 1. Migrate the remaining array-name evals (`arr`, `schema`, `ui`, `queue`) to
