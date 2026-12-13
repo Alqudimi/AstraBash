@@ -207,6 +207,110 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+_t_hdr "security: jq filter injection (2.3.9) — keys travel via --args, never into filter text"
+
+# Pre-fix the jq branch built ".${key}" / "del(.${key})" directly: a key
+# like `zzz // $ENV.HOME` executed as an arbitrary jq expression (an
+# environment-exfiltration canary printed $HOME on 2026-12-14), and any
+# jq build shipping the system() builtin turned the same vector into
+# command execution. set/delete were equally corruptible.
+if command -v jq >/dev/null 2>&1; then
+  _JSON_CANARY="${TMPDIR:-/tmp}/ab_json_canary_jq_$$"
+
+  _GET_OUT="$(ab::json::get '{"a":1}' 'zzz // $ENV.HOME' 2>/dev/null || true)"
+  _t_eq "get: jq-expression key degrades to a literal key lookup" "null" "${_GET_OUT}"
+  _t_eq "get: environment is not exfiltrated" "null" "${_GET_OUT//$HOME/LEAKED}"
+
+  rm -f "${_JSON_CANARY}"
+  ab::json::get '{"a":1}' "a, system(\"touch ${_JSON_CANARY}\")" >/dev/null 2>&1 || true
+  [[ ! -e "${_JSON_CANARY}" ]] && _t_ok "get: system() payload executes no code" || _t_fail "get: system() payload executes no code" "no canary" "canary exists"
+  rm -f "${_JSON_CANARY}"
+
+  _SET_OUT="$(ab::json::set '{"a":9}' 'zzz, .injected' 'X' 2>/dev/null || true)"
+  _SET_FLAT="$(printf '%s' "${_SET_OUT}" | tr -d ' \n')"
+  if [[ "${_SET_OUT}" == *'"zzz, "'* && "${_SET_FLAT}" == *'"injected":"X"'* ]]; then
+    _t_ok "set: expression key stored as a literal key"
+  else
+    _t_fail "set: expression key stored as a literal key" 'flat JSON contains "zzz, " and "injected":"X"' "${_SET_FLAT}"
+  fi
+  _SET_FIRST="$(printf '%s' "${_SET_OUT}" | head -1)"
+  _t_eq "set: output is pure JSON (no stray filter output)" "{" "${_SET_FIRST}"
+
+  _DEL_OUT="$(ab::json::delete '{"a":9,"keep":1}' 'keep, .a' 2>/dev/null || true)"
+  _DEL_FLAT="$(printf '%s' "${_DEL_OUT}" | tr -d ' \n')"
+  if [[ "${_DEL_FLAT}" == *'"a":9'* && "${_DEL_FLAT}" == *'"keep":1'* ]]; then
+    _t_ok "delete: expression key deletes nothing unexpected"
+  else
+    _t_fail "delete: expression key deletes nothing unexpected" 'flat JSON keeps "a":9 and "keep":1' "${_DEL_FLAT}"
+  fi
+
+  # Path semantics preserved on the jq backend (dots split, [N] index).
+  _t_eq "jq-path: nested dotted key" "Bob" "$(ab::json::get '{"user":{"name":"Bob"}}' 'user.name' 2>/dev/null)"
+  _t_eq "jq-path: documented bracket form" "y" "$(ab::json::get '{"items":["x","y"]}' 'items.[1]' 2>/dev/null)"
+  _t_eq "jq-path: dash field" "Doe" "$(ab::json::get '{"last-name":"Doe"}' 'last-name' 2>/dev/null)"
+  _SETPATH_OUT="$(ab::json::set '{}' 'a.b.c' 1 2>/dev/null)"
+  _t_eq "jq-set: intermediate objects created" "1" "$(ab::json::get "${_SETPATH_OUT}" 'a.b.c' 2>/dev/null)"
+  _DELNEST_OUT="$(ab::json::delete '{"a":{"b":1,"c":2}}' 'a.b' 2>/dev/null)"
+  _t_eq "jq-delete: nested path removed" "2" "$(ab::json::get "${_DELNEST_OUT}" 'a.c' 2>/dev/null)"
+  _t_false "jq-delete: sibling untouched" ab::json::has "${_DELNEST_OUT}" 'a.b'
+else
+  _t_skip "jq filter injection canaries (jq not installed)"
+fi
+
+# ---------------------------------------------------------------------------
+_t_hdr "security: array_get index and pretty indent (2.3.9) — integer guards"
+
+# The index used to be interpolated into the jq filter and the python
+# source; `0 or __import__("os").system("touch canary")` executed code
+# on the python backend (canary verified 2026-12-14). The indent was
+# interpolated into python/node source the same way. Both now must be
+# plain integers, checked before any backend dispatch.
+_JSON_CANARY="${TMPDIR:-/tmp}/ab_json_canary_idx_$$"
+
+rm -f "${_JSON_CANARY}"
+_array_get_rc=0
+ab::json::array_get '["a"]' "0 or __import__(\"os\").system('touch ${_JSON_CANARY}')" >/dev/null 2>&1 || _array_get_rc=$?
+[[ ! -e "${_JSON_CANARY}" ]] && _t_ok "array_get: python payload executes no code" || _t_fail "array_get: python payload executes no code" "no canary" "canary exists"
+_t_eq "array_get: non-integer index rejected" "1" "${_array_get_rc}"
+rm -f "${_JSON_CANARY}"
+
+rm -f "${_JSON_CANARY}"
+_pretty_rc=0
+ab::json::pretty '{"a":1}' "(1 if False else __import__('os').system('touch ${_JSON_CANARY}'))" >/dev/null 2>&1 || _pretty_rc=$?
+[[ ! -e "${_JSON_CANARY}" ]] && _t_ok "pretty: python payload executes no code" || _t_fail "pretty: python payload executes no code" "no canary" "canary exists"
+_t_eq "pretty: non-integer indent rejected" "1" "${_pretty_rc}"
+rm -f "${_JSON_CANARY}"
+
+rm -f "${_JSON_CANARY}"
+_node_pretty_rc=0
+ab::json::pretty '{"a":1}' "2) && require(\"child_process\").execSync('touch ${_JSON_CANARY}')" >/dev/null 2>&1 || _node_pretty_rc=$?
+[[ ! -e "${_JSON_CANARY}" ]] && _t_ok "pretty: node payload executes no code" || _t_fail "pretty: node payload executes no code" "no canary" "canary exists"
+_t_eq "pretty: node-style indent rejected" "1" "${_node_pretty_rc}"
+rm -f "${_JSON_CANARY}"
+
+# Valid integers still work on every backend.
+if command -v python3 >/dev/null 2>&1; then
+  _ab_json_backend() { printf 'python3'; }
+  _t_eq "pretty: python backend indent 4" '{"a":1}' "$(ab::json::pretty '{"a":1}' 4 2>/dev/null | tr -d ' \n')"
+  _t_eq "array_get: python backend negative index" "c" "$(ab::json::array_get '["a","b","c"]' -1 2>/dev/null)"
+  _ab_json_backend() {
+    ab::capability::get "json" 2>/dev/null || printf 'none'
+  }
+else
+  _t_skip "pretty/array_get python-backend checks (python3 not installed)"
+fi
+
+if command -v node >/dev/null 2>&1; then
+  _ab_json_backend() { printf 'node'; }
+  _t_eq "pretty: node backend indent 4" '{"a":1}' "$(ab::json::pretty '{"a":1}' 4 2>/dev/null | tr -d ' \n')"
+  _ab_json_backend() {
+    ab::capability::get "json" 2>/dev/null || printf 'none'
+  }
+else
+  _t_skip "pretty node-backend checks (node not installed)"
+fi
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

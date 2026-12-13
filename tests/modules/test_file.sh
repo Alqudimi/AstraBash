@@ -138,6 +138,15 @@ _t_true "backup: original still exists" test -f "${_TMP_DIR}/orig.txt"
 _has_bak_ext() { case "$1" in *.bak) return 0 ;; *) return 1 ;; esac }
 _t_true "backup: .bak extension" _has_bak_ext "${BAK}"
 
+# 2.3.9: an unusable backup_dir must fail clean (rc=1, typed error)
+# instead of aborting the caller via mkdir/cp under set -e. The parent
+# here is an existing FILE, so mkdir -p fails deterministically (even
+# as root, where a chmod-500 directory would still be writable).
+_backup_rc=0
+_BAK2="$(ab::file::backup "${_TMP_DIR}/orig.txt" "${_TMP_DIR}/orig.txt/under" 2>/dev/null)" || _backup_rc=$?
+_t_eq "backup: unusable dir -> rc 1 (caller survives)" "1" "${_backup_rc}"
+_t_eq "backup: unusable dir -> no partial output" "" "${_BAK2:-}"
+
 # ---------------------------------------------------------------------------
 _t_hdr "find / glob / head / tail / grep"
 

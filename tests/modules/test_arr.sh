@@ -20,6 +20,7 @@ _t_fail() {
   printf '  \033[0;31m✖\033[0m %s\n  expected=%s got=%s\n' "$1" "${2:-?}" "${3:-?}"
 }
 _t_eq() { [[ "$2" == "$3" ]] && _t_ok "$1" || _t_fail "$1" "$2" "$3"; }
+_t_hdr() { printf '\n\033[1;36m── %s ──\033[0m\n' "$1"; }
 _t_true() {
   local name="$1"
   shift
@@ -64,18 +65,61 @@ ab::arr::unique UNIQ_ARR
 _t_eq "unique: count" "3" "$(ab::arr::count UNIQ_ARR)"
 
 printf '\n\033[1;33m── Sorting ──\033[0m\n'
+# 2.3.9 regression: the sort family used a single `read -ra` which
+# captured only the FIRST line — (banana apple cherry) sorted down to a
+# 1-element array. Assertions below check the FULL array.
 SORT_ARR=("banana" "apple" "cherry")
 ab::arr::sort SORT_ARR
-_t_eq "sort: first" "apple" "$(ab::arr::first SORT_ARR)"
+_t_eq "sort: count preserved" "3" "$(ab::arr::count SORT_ARR)"
+_t_eq "sort: full order" "apple banana cherry" "$(printf '%s ' "${SORT_ARR[@]}" | sed 's/ $//')"
+
+DESC_ARR=("banana" "apple" "cherry")
+ab::arr::sort_desc DESC_ARR
+_t_eq "sort_desc: count preserved" "3" "$(ab::arr::count DESC_ARR)"
+_t_eq "sort_desc: full order" "cherry banana apple" "$(printf '%s ' "${DESC_ARR[@]}" | sed 's/ $//')"
 
 NUM_ARR=("30" "10" "20")
 ab::arr::sort_by NUM_ARR "num"
-_t_eq "sort_by num: first" "10" "$(ab::arr::first NUM_ARR)"
+_t_eq "sort_by num: count preserved" "3" "$(ab::arr::count NUM_ARR)"
+_t_eq "sort_by num: full order" "10 20 30" "$(printf '%s ' "${NUM_ARR[@]}" | sed 's/ $//')"
+
+RNUM_ARR=("10" "30" "20")
+ab::arr::sort_by RNUM_ARR "rnum"
+_t_eq "sort_by rnum: full order" "30 20 10" "$(printf '%s ' "${RNUM_ARR[@]}" | sed 's/ $//')"
+
+EMPTY_ARR=()
+ab::arr::sort EMPTY_ARR
+_t_eq "sort: empty array stays empty" "0" "$(ab::arr::count EMPTY_ARR)"
+
+RAND_ARR=("x" "y" "z")
+_rand_pick="$(ab::arr::random RAND_ARR 2>/dev/null)"
+if [[ " x y z " == *" ${_rand_pick} "* ]]; then
+  _t_ok "random: returns an element"
+else
+  _t_fail "random: returns an element" "one of x/y/z" "${_rand_pick:-empty}"
+fi
+_rand_rc=0
+ab::arr::random EMPTY_ARR 2>/dev/null || _rand_rc=$?
+_t_eq "random: empty array -> rc 1 (caller survives)" "1" "${_rand_rc}"
 
 printf '\n\033[1;33m── Join ──\033[0m\n'
 JOIN_ARR=("a" "b" "c")
 _t_eq "join comma" "a,b,c" "$(ab::arr::join JOIN_ARR ",")"
 _t_eq "join space" "a b c" "$(ab::arr::join JOIN_ARR " ")"
+
+# 2.3.9 regression: split used a while-read loop that produced ONE
+# element per LINE — single-line input was never actually split.
+ab::arr::split "a b c" " " SPLIT_SPACE
+_t_eq "split: space count" "3" "$(ab::arr::count SPLIT_SPACE)"
+_t_eq "split: space elem1" "b" "${SPLIT_SPACE[1]:-}"
+ab::arr::split "x=1,y=2" "," SPLIT_COMMA
+_t_eq "split: comma count" "2" "$(ab::arr::count SPLIT_COMMA)"
+_t_eq "split: comma elem1" "y=2" "${SPLIT_COMMA[1]:-}"
+ab::arr::split "a,,b" "," SPLIT_EMPTY
+_t_eq "split: empty field preserved" "3" "$(ab::arr::count SPLIT_EMPTY)"
+_t_eq "split: empty field value" "" "${SPLIT_EMPTY[1]:-}"
+ab::arr::split "" "," SPLIT_NONE
+_t_eq "split: empty input -> empty array" "0" "$(ab::arr::count SPLIT_NONE)"
 
 printf '\n\033[1;33m── Set Operations ──\033[0m\n'
 A_ARR=("a" "b" "c")
@@ -88,6 +132,42 @@ _t_true "intersect: has c" ab::arr::contains INTER_ARR "c"
 ab::arr::diff A_ARR B_ARR DIFF_ARR
 _t_eq "diff: count" "1" "$(ab::arr::count DIFF_ARR)"
 _t_eq "diff: element" "a" "$(ab::arr::first DIFF_ARR)"
+
+# ---------------------------------------------------------------------------
+# Callback-failure contract (2.3.9): a failing callback propagates its rc
+# WITHOUT aborting the caller under set -e, and partial results survive —
+# the same contract task::reduce has had since 2.3.6. Pre-fix the outcome
+# depended on the caller's context (silently tolerated inside `||`/`if`
+# because bash suppresses set -e for the whole function; caller-killing
+# in a plain `x="$(map ...)"` assignment).
+_ab_boom() { printf '%s' "$1"; return 3; }
+_ab_up()   { printf '%s' "${1^^}"; }
+_ab_add()  { echo $(( $1 + $2 )); }
+
+_t_hdr "callback failure contract (map/reduce)"
+
+ab::arr::map A_ARR _ab_boom 2>/dev/null || _map_rc=$?
+_map_rc=${_map_rc:-0}
+_t_eq "map: failing callback rc propagates" "3" "${_map_rc}"
+_t_eq "map: partial result survives (element 0)" "a" "${A_ARR[0]:-}"
+
+_MAP_ARR=(a b c)
+ab::arr::map _MAP_ARR _ab_up 2>/dev/null
+_t_eq "map: happy path unchanged" "A B C" "$(printf '%s ' "${_MAP_ARR[@]}" | sed 's/ $//')"
+
+N_ARR=(1 2 3)
+_red_rc=0
+_RED_OUT="$(ab::arr::reduce N_ARR _ab_boom 0 2>/dev/null)" || _red_rc=$?
+_t_eq "reduce: failing callback rc propagates" "3" "${_red_rc}"
+_t_eq "reduce: last accumulator still printed" "0" "${_RED_OUT}"
+
+_t_eq "reduce: happy path sum" "6" "$(ab::arr::reduce N_ARR _ab_add 0 2>/dev/null)"
+
+# The plain-assignment call must no longer kill the caller under set -e.
+_map_call_rc=0
+_MAP_ARR=(a b)
+ab::arr::map _MAP_ARR _ab_boom 2>/dev/null || _map_call_rc=$?
+_t_eq "map: caller survives plain call under set -e" "3" "${_map_call_rc}"
 
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
