@@ -115,5 +115,29 @@ merged="$(ab::ini::get "test" "extra" "new_key")"
 # Cleanup
 rm -f "${_INI_TMP}"
 
+
+_sect "INI: to_env invalid identifier hardening (2.3.10)"
+# INI keys are free-form data; a key like my-key is not a valid shell
+# identifier and the old unguarded export killed callers under set -e.
+_T_INI2="$(mktemp -d /tmp/ab_ini_t2.XXXXXX)"
+printf '[db]\nmy-key = v1\nokkey = v2\n' > "${_T_INI2}/app.ini"
+_T_R="$(bash -c '
+  set -euo pipefail
+  AB_BOOT_MODE="fast"; AB_PLUGINS_ENABLED=0
+  source "'"${AB_ROOT_DIR}"'/astrabash.sh"
+  ab::import ini >/dev/null 2>&1
+  ab::ini::load t2env "'"${_T_INI2}"'/app.ini" >/dev/null 2>&1
+  ab::ini::to_env t2env db "P2_"
+  printf "%s|%s" "ALIVE" "${P2_OKKEY:-}"
+' 2>/dev/null)"
+[[ "${_T_R}" == "ALIVE|v2" ]] && _ok "to_env: hyphen key skipped, valid key exported, caller alive" || _fail "to_env hardening: got '${_T_R}'"
+
+# Valid-identifier keys still export normally (no behavior change).
+ab::ini::set "t2direct" "sec" "GOOD_KEY" "gv"
+ab::ini::to_env "t2direct" "sec" "T2_"
+[[ "${T2_GOOD_KEY:-}" == "gv" ]] && _ok "to_env: valid identifier still exported" || _fail "to_env: valid key lost"
+
+rm -rf "${_T_INI2}"
+
 printf "\n  Tests: %d passed, %d failed\n\n" "${_PASS}" "${_FAIL}"
 exit $((_FAIL > 0 ? 1 : 0))

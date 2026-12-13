@@ -224,6 +224,41 @@ _t_true "ab::ui::badge registered" ab::registry::func_registered "ab::ui::badge"
 _t_true "ab::ui::code_block registered" ab::registry::func_registered "ab::ui::code_block"
 
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+_t_hdr "Regression: array-name gates & progress_bar contract (2.3.10)"
+# Array-name arguments are interpolated into eval strings — unsafe names must
+# be rejected loudly (rc=1), and total<=0 must be a clean rc=1, not garbage
+# output from a division-by-zero.
+
+_t_false "table rejects unsafe headers name" ab::ui::table "h[" rows 1
+_t_false "table rejects unsafe rows name" ab::ui::table headers "r;" 1
+_t_false "list rejects unsafe array name" ab::ui::list "bad name"
+_t_false "select rejects unsafe array name" ab::ui::select "pick one" "bad/name"
+_t_false "multiselect rejects unsafe array name" ab::ui::multiselect "pick" "bad=name"
+
+_T_R="$(bash -c '
+  set -euo pipefail
+  AB_BOOT_MODE="fast"; AB_PLUGINS_ENABLED=0
+  source "'"${AB_ROOT_DIR}"'/astrabash.sh"
+  ab::import ui >/dev/null 2>&1
+  ab::ui::progress_bar 5 0 >/dev/null 2>&1 || true
+  echo ALIVE
+' 2>/dev/null)"
+_t_eq "progress_bar total=0 returns cleanly under set -e" "${_T_R}" "ALIVE"
+
+PB_BAD_RC=0
+ab::ui::progress_bar 5 0 >/dev/null 2>&1 || PB_BAD_RC=$?
+_t_eq "progress_bar total=0 exit code is 1" "${PB_BAD_RC}" "1"
+
+PB_BAD2_RC=0
+ab::ui::progress_bar "abc" 10 >/dev/null 2>&1 || PB_BAD2_RC=$?
+_t_eq "progress_bar non-numeric current exit code is 1" "${PB_BAD2_RC}" "1"
+
+# Valid inputs keep working (existing behavior preserved).
+PB_OK="$(ab::ui::progress_bar 1 2 10 "x" 2>/dev/null)"
+_t_contains "progress_bar valid input still renders" "${PB_OK}" "50%"
+
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  Passed:  %d\n' "${TESTS_PASSED}"
 printf '  Failed:  %d\n' "${TESTS_FAILED}"

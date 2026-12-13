@@ -46,6 +46,16 @@ exported function documented, every example executed before publication:
 | [`validate.md`](modules/validate.md) | 35 | [`validate.ar.md`](modules/validate.ar.md) |
 | [`str.md`](modules/str.md) | 32 | [`str.ar.md`](modules/str.ar.md) |
 | [`time.md`](modules/time.md) | 30 | [`time.ar.md`](modules/time.ar.md) |
+| [`schema.md`](modules/schema.md) | 9 | [`schema.ar.md`](modules/schema.ar.md) |
+
+The `schema.md` row was added on 2026-12-14 during the 2.3.10 development run:
+the module's code was hardened (field-name gate, literal default values,
+`printf -v` writes, `_ab_sch_`-prefixed internals) and the page would
+otherwise have documented stale contracts on top of 4 ghost functions
+(`define`, `validate_strict`, `extend`, `apply_defaults`). All 9 real
+functions documented; all 14 published examples executed; the 4 ghost tokens
+the scanner still reports are the intentional warnings in the accuracy note
+and FAQ. The Arabic parallel page was created in the same run.
 
 The remaining ghost tokens inside those five pages are **intentional**:
 they are the names listed in each page's accuracy note ("these functions
@@ -73,8 +83,8 @@ it needs the same full rebuild treatment as the pages above.
 
 ## Rebuild queue — طابور إعادة البناء
 
-**37 pages remain to be rebuilt on the real API, carrying
-about 394 ghost references.** Ordered by how central the
+**36 pages remain to be rebuilt on the real API, carrying
+about 390 ghost references.** Ordered by how central the
 module is; each rebuild follows the same bar as the five finished ones:
 every real function documented, every example executed first.
 
@@ -109,7 +119,6 @@ every real function documented, every example executed first.
 | 27 | [`prompt.md`](modules/prompt.md) | 9 | 8 | `ab::prompt::ask`, `ab::prompt::ask_required`, `ab::prompt::ask_secret`, `ab::prompt::ask_secret_confirmed`, `ab::prompt::ask_with_validation`, `ab::prompt::menu`, `ab::prompt::select_multiple`, `ab::prompt::yes_or_no` |
 | 28 | [`queue.md`](modules/queue.md) | 12 | 4 | `ab::queue::clear`, `ab::queue::create`, `ab::queue::list`, `ab::queue::wait_and_pop` |
 | 29 | [`retry.md`](modules/retry.md) | 10 | 4 | `ab::retry::preset_database`, `ab::retry::preset_fast`, `ab::retry::preset_network`, `ab::retry::while` |
-| 30 | [`schema.md`](modules/schema.md) | 9 | 4 | `ab::schema::apply_defaults`, `ab::schema::define`, `ab::schema::extend`, `ab::schema::validate_strict` |
 | 31 | [`semver.md`](modules/semver.md) | 23 | 7 | `ab::semver::ge`, `ab::semver::le`, `ab::semver::max_satisfying`, `ab::semver::set_build`, `ab::semver::set_prerelease`, `ab::semver::sort_desc`, `ab::semver::strip` |
 | 32 | [`spinner.md`](modules/spinner.md) | 11 | 5 | `ab::spinner::set_failure_color`, `ab::spinner::set_interval`, `ab::spinner::set_success_color`, `ab::spinner::start_named`, `ab::spinner::stop_named` |
 | 33 | [`table.md`](modules/table.md) | 15 | 5 | `ab::table::print`, `ab::table::set_max_width`, `ab::table::set_width`, `ab::table::to_csv`, `ab::table::to_json` |
@@ -154,7 +163,7 @@ the page correctly documents `ab::crypto::uuid` and
 في تشغيلة 2026-12-14: أُعيد بناء خمس صفحات بالكامل على الـ API الحقيقي
 (‏sys وos وvalidate وstr وtime — كل دالة موثقة وكل مثال منفَّذ قبل النشر،
 مع ترجمة عربية موازية لكل منها بصيغة `.ar.md`)، وأُصلحت الإشارات
-المشتركة المكسورة غير الملتبسة (الجدول أعلاه). تبقى **37 صفحة** في طابور
-إعادة البناء تحمل نحو **394 إشارة شبحية** — الجدول الإنجليزي
+المشتركة المكسورة غير الملتبسة (الجدول أعلاه). تبقى **36 صفحة** في طابور
+إعادة البناء تحمل نحو **390 إشارة شبحية** — الجدول الإنجليزي
 أعلاه هو الجرد الكامل.
 

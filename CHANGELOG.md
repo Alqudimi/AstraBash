@@ -6,6 +6,88 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.10] — 2026-12-14
+
+### Security
+- **Command execution through `ab::schema::field` names (critical).** Field
+  names were stored raw and interpolated into the validator's `eval` read
+  paths; a name like `evil[$(touch canary)]` executed the command substitution
+  during `validate` (canary file created during this run's audit). Field names
+  must now match `^[A-Za-z_][A-Za-z0-9_.-]*$` — dots and dashes stay legal
+  (`db.host` keeps working, regression-tested), shell metacharacters are
+  rejected with a `[schema] WARN` and rc=1. `validate` / `coerce` also gate the
+  array-name argument with the strict-identifier contract already used by
+  `ab::queue::to_array`.
+- **Command execution through schema `default:` values (high).** The default
+  assignment used `eval "${arr}[${fname}]=\"${val}\""`, so a default like
+  `default:$(echo PWNED)` executed the substitution on every `validate` of a
+  missing field (canary confirmed). All schema writes now go through
+  `printf -v "${arr}[${key}]" '%s'` — verified to store subscripts on both
+  associative and indexed arrays as pure data, never re-evaluated.
+
+### Fixed
+- **`ab::schema::validate_env` aborted the caller under `set -e` on dotted
+  field names.** `${!fname}` fails with "invalid variable name" for `db.host`,
+  and the default-value `export "${fname}=..."` failed the same way; both were
+  unguarded. Non-identifier fields are now treated as unset (so `required`
+  fires) and defaults are warn+skipped — same contract as `json::to_env` /
+  `dotenv`.
+- **Schema internals shadowed caller variables.** `validate` / `validate_env`
+  / `coerce` declared locals named `ok`, `val`, `fname`; a caller array named
+  `ok` made the internal `${ok[port]}` read hit the local scalar and die with
+  "port: unbound variable" under `set -u` (reproduced). Internals are now
+  `_ab_sch_`-prefixed.
+- **`ab::schema::coerce` and `ab::schema::describe` silently dropped the last
+  field of every schema** — `printf '%s'` (no trailing newline) + `while read`
+  skips the final line, the same data-loss class as the 2.3.9 `arr` sort fix.
+  Coercion now reaches every field (last-field regression test added) and
+  `describe` lists them all.
+- **`ab::ui::table` / `select` / `multiselect` / `list` aborted with a cryptic
+  "bad substitution" on malformed array names**, killing callers under
+  `set -e` (reproduced with `ab::ui::table h "r[" 2`). All four now gate the
+  name argument with the `queue::to_array` contract: loud `[ui] WARN` + rc=1.
+- **`ab::ui::progress_bar` produced garbage output for `total=0`** (two
+  division-by-zero errors on stderr, an empty percent render, exit 0).
+  `total` must now be a positive integer and `current` an integer; otherwise
+  rc=1 with a clean warning — the same fail-loud contract as `arr::random`
+  since 2.3.9. Valid inputs render unchanged (50%/100% tests still pass).
+- **`ab::ini::to_env` aborted under `set -e` on INI keys that are not valid
+  shell identifiers** (`my-key` → `export: 'P_MY-KEY=v1': not a valid
+  identifier`, reproduced). Now warn+skip per key; valid keys still export
+  (regression-tested end to end).
+- **`ab::config::clear` returned rc=1 on sections with zero matches** — the
+  trailing `[[ ]] && unset` made the loop's last iteration decide the
+  function's exit code, killing bare callers under `set -e` (reproduced with
+  `ab::config::clear nosuchsec`). Plain `if` now.
+- **`ab::config::export` aborted under `set -e` on invalid identifier keys**
+  (reproduced with `my-key`). Warn+skip, valid keys unaffected.
+- **`ab::config::write_env` / `write_ini` aborted under `set -e` when the
+  target directory did not exist** (bare redirect failure, reproduced). Both
+  now auto-create the directory and fail with rc=1 and a typed message when
+  the write itself is impossible — the guarded-write pattern of
+  `ab::store::set`.
+
+### Tests
+- 29 new regression assertions across four suites (schema 13→26, ui 54→63,
+  ini 21→23, config 70→75): canary injection proofs for field names and
+  default values, set -e survival checks for every hardened function, rc
+  contracts for the new gates, shadow/last-field regressions. Suite total:
+  69/69 files green.
+
+### Documentation
+- **`docs/api/modules/schema.md` rebuilt on the real API** — it previously
+  documented four ghost functions (`define`, `validate_strict`, `extend`,
+  `apply_defaults`) and a fictional JSON-based `validate`. The page now covers
+  all 9 real functions with 14 executed examples (block-by-block re-executed
+  from the published page), the real rule table, the three 2.3.10 security
+  contracts with executed canary demos, and a FAQ covering the fixed bugs.
+- **`docs/api/modules/schema.ar.md` added** — full Arabic parallel reference
+  with the same executed examples; wired into mkdocs nav (94 entries, 0
+  missing). `docs/api/accuracy-audit.md` queue updated: schema.md moved from
+  the rebuild queue to the fixed list (36 pages / ~390 ghost refs remain).
+
+---
+
 ## [2.3.9] — 2026-12-14
 
 ### Security

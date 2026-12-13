@@ -21,6 +21,14 @@ _AB_UI_UNICODE=1
 
 ab::ui::supports_color() { [[ "${_AB_UI_COLOR}" == "1" ]]; }
 
+# Internal: strict shell-identifier gate for array-name arguments.
+# These names are interpolated into eval strings — any other shape could
+# only abort with a cryptic "bad substitution" (kills callers under set -e)
+# or re-parse as shell syntax. Same contract as ab::queue::to_array.
+_ab_ui_safe_name() {
+  [[ "${1}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
+}
+
 ab::ui::terminal_width() {
   local w
   w="$(tput cols 2>/dev/null)" || w="$(stty size 2>/dev/null | cut -d' ' -f2)" || w=80
@@ -164,6 +172,10 @@ ab::ui::box() {
 #   ab::ui::table headers rows 3
 ab::ui::table() {
   local headers_name="$1" rows_name="$2" cols="${3:-3}"
+  if ! _ab_ui_safe_name "${headers_name}" || ! _ab_ui_safe_name "${rows_name}"; then
+    printf '[ui] WARN: table rejected unsafe array name: %s\n' "${headers_name} ${rows_name}" >&2
+    return 1
+  fi
   eval "local _h=(\"\${${headers_name}[@]:-}\")"
   eval "local _r=(\"\${${rows_name}[@]:-}\")"
 
@@ -218,6 +230,14 @@ ab::ui::table() {
 
 ab::ui::progress_bar() {
   local current="$1" total="$2" width="${3:-40}" label="${4:-}"
+  if [[ ! "${total}" =~ ^[0-9]+$ ]] || ((total <= 0)); then
+    printf '[ui] WARN: progress_bar requires a positive integer total, got: %s\n' "${total}" >&2
+    return 1
+  fi
+  if [[ ! "${current}" =~ ^[0-9]+$ ]]; then
+    printf '[ui] WARN: progress_bar requires an integer current, got: %s\n' "${current}" >&2
+    return 1
+  fi
   local pct=$((current * 100 / total))
   local filled=$((current * width / total))
   local empty=$((width - filled))
@@ -329,6 +349,10 @@ ab::ui::password() {
 
 ab::ui::select() {
   local prompt="$1" arr_name="$2"
+  if ! _ab_ui_safe_name "${arr_name}"; then
+    printf '[ui] WARN: select rejected unsafe array name: %s\n' "${arr_name}" >&2
+    return 1
+  fi
   eval "local _opts=(\"\${${arr_name}[@]:-}\")"
   local i
   printf '%s\n' "${prompt}"
@@ -347,6 +371,10 @@ ab::ui::select() {
 
 ab::ui::multiselect() {
   local prompt="$1" arr_name="$2"
+  if ! _ab_ui_safe_name "${arr_name}"; then
+    printf '[ui] WARN: multiselect rejected unsafe array name: %s\n' "${arr_name}" >&2
+    return 1
+  fi
   eval "local _opts=(\"\${${arr_name}[@]:-}\")"
   printf '%s (comma-separated numbers)\n' "${prompt}"
   local i
@@ -369,6 +397,10 @@ ab::ui::multiselect() {
 
 ab::ui::list() {
   local arr_name="$1" style="${2:-bullet}"
+  if ! _ab_ui_safe_name "${arr_name}"; then
+    printf '[ui] WARN: list rejected unsafe array name: %s\n' "${arr_name}" >&2
+    return 1
+  fi
   eval "local _items=(\"\${${arr_name}[@]:-}\")"
   local i=1 item
   for item in "${_items[@]:-}"; do

@@ -13,6 +13,28 @@ declare -gA _AB_SCH_RULES=()
 declare -gA _AB_SCH_ERRORS=()
 
 # ---------------------------------------------------------------------------
+# Internal: name safety gates.
+#
+# Field names are stored as registry data AND interpolated into eval strings
+# for read access (`val="\${${arr}[${fname}]:-}"`) — a field name containing
+# `$()`, backticks, quotes or brackets is therefore arbitrary code execution
+# (confirmed by canary: field name `evil[$(touch canary)]` executed during
+# validate before this gate). Dots and dashes are deliberately allowed —
+# `db.host` is a legitimate assoc key and worked before this hardening.
+#
+# Array-name arguments follow the same strict-identifier contract as
+# ab::queue::to_array (defense-in-depth + clean failure instead of cryptic
+# "bad substitution" aborts that kill callers under set -e).
+# ---------------------------------------------------------------------------
+_ab_sch_safe_field() {
+  [[ "${1}" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]]
+}
+
+_ab_sch_safe_name() {
+  [[ "${1}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
+}
+
+# ---------------------------------------------------------------------------
 # ab::schema::new NAME — create a named schema (NAME required)
 # ---------------------------------------------------------------------------
 ab::schema::new() {
@@ -33,6 +55,10 @@ ab::schema::new() {
 # ---------------------------------------------------------------------------
 ab::schema::field() {
   local id="$1" name="$2"
+  if ! _ab_sch_safe_field "${name}"; then
+    printf '[schema] WARN: field name rejected (allowed: [A-Za-z_][A-Za-z0-9_.-]): %s\n' "${name}" >&2
+    return 1
+  fi
   shift 2
   local rule_str="${name}="
   local r
@@ -167,33 +193,44 @@ _ab_sch_validate_field() {
 # ---------------------------------------------------------------------------
 ab::schema::validate() {
   local id="$1" arr_name="$2"
+  if ! _ab_sch_safe_name "${arr_name}"; then
+    printf '[schema] WARN: validate rejected unsafe array name: %s\n' "${arr_name}" >&2
+    return 1
+  fi
   _AB_SCH_ERRORS["${id}"]=""
 
   local fields="${_AB_SCH_FIELDS["${id}"]:-}"
   [[ -z "${fields}" ]] && return 0
 
-  local ok=0 fname val
-  while IFS= read -r fname; do
-    [[ -z "${fname}" ]] && continue
-    eval "val=\"\${${arr_name}[${fname}]:-}\""
+  # Internal locals carry the _ab_sch_ prefix — plain names like `ok`, `val`
+  # or `fname` would SHADOW a caller's array of the same name (reproduced:
+  # an array named `ok` made `${ok[port]}` inside the eval hit the local
+  # scalar and die with "port: unbound variable" under set -u).
+  local _ab_sch_ok=0 _ab_sch_fname _ab_sch_val
+  while IFS= read -r _ab_sch_fname; do
+    [[ -z "${_ab_sch_fname}" ]] && continue
+    eval "_ab_sch_val=\"\${${arr_name}[${_ab_sch_fname}]:-}\""
 
-    if [[ -z "${val}" ]]; then
+    if [[ -z "${_ab_sch_val}" ]]; then
       local rules
-      rules="$(_ab_sch_get_rules "${id}" "${fname}")"
+      rules="$(_ab_sch_get_rules "${id}" "${_ab_sch_fname}")"
       local r
       while IFS= read -r r; do
         if [[ "${r}" == default:* ]]; then
-          val="${r#default:}"
-          eval "${arr_name}[${fname}]=\"${val}\""
+          _ab_sch_val="${r#default:}"
+          # printf -v stores the value as pure data — no shell re-evaluation.
+          # (The old `eval "${arr}[${fname}]=\"${val}\""` executed command
+          # substitutions hidden inside default: values — confirmed by canary.)
+          printf -v "${arr_name}[${_ab_sch_fname}]" '%s' "${_ab_sch_val}"
           break
         fi
       done < <(printf '%s\n' "${rules}" | tr ';' '\n')
     fi
 
-    _ab_sch_validate_field "${id}" "${fname}" "${val}" || ok=1
+    _ab_sch_validate_field "${id}" "${_ab_sch_fname}" "${_ab_sch_val}" || _ab_sch_ok=1
   done < <(printf '%s\n' "${fields}" | tr $'\x01' '\n')
 
-  return "${ok}"
+  return "${_ab_sch_ok}"
 }
 
 # ---------------------------------------------------------------------------
@@ -206,28 +243,36 @@ ab::schema::validate_env() {
   local fields="${_AB_SCH_FIELDS["${id}"]:-}"
   [[ -z "${fields}" ]] && return 0
 
-  local ok=0 fname val
-  while IFS= read -r fname; do
-    [[ -z "${fname}" ]] && continue
-    val="${!fname:-}"
+  local _ab_sch_ok=0 _ab_sch_fname _ab_sch_val
+  while IFS= read -r _ab_sch_fname; do
+    [[ -z "${_ab_sch_fname}" ]] && continue
+    # Environment variable names are always strict shell identifiers.
+    # ${!fname} aborts on dotted/invalid names (e.g. db.host) and killed
+    # callers under set -e — treat such fields as unset instead.
+    if [[ "${_ab_sch_fname}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      _ab_sch_val="${!_ab_sch_fname:-}"
+    else
+      _ab_sch_val=""
+    fi
 
-    if [[ -z "${val}" ]]; then
+    if [[ -z "${_ab_sch_val}" ]]; then
       local rules
-      rules="$(_ab_sch_get_rules "${id}" "${fname}")"
+      rules="$(_ab_sch_get_rules "${id}" "${_ab_sch_fname}")"
       local r
       while IFS= read -r r; do
         if [[ "${r}" == default:* ]]; then
-          val="${r#default:}"
-          export "${fname}=${val}"
+          _ab_sch_val="${r#default:}"
+          export "${_ab_sch_fname}=${_ab_sch_val}" 2>/dev/null ||
+            printf '[schema] WARN: cannot export invalid identifier: %s\n' "${_ab_sch_fname}" >&2
           break
         fi
       done < <(printf '%s\n' "${rules}" | tr ';' '\n')
     fi
 
-    _ab_sch_validate_field "${id}" "${fname}" "${val}" || ok=1
+    _ab_sch_validate_field "${id}" "${_ab_sch_fname}" "${_ab_sch_val}" || _ab_sch_ok=1
   done < <(printf '%s\n' "${fields}" | tr $'\x01' '\n')
 
-  return "${ok}"
+  return "${_ab_sch_ok}"
 }
 
 # ---------------------------------------------------------------------------
@@ -249,34 +294,41 @@ ab::schema::is_valid() {
 # ---------------------------------------------------------------------------
 ab::schema::coerce() {
   local id="$1" arr_name="$2"
+  if ! _ab_sch_safe_name "${arr_name}"; then
+    printf '[schema] WARN: coerce rejected unsafe array name: %s\n' "${arr_name}" >&2
+    return 1
+  fi
   local fields="${_AB_SCH_FIELDS["${id}"]:-}"
   [[ -z "${fields}" ]] && return 0
 
-  local fname val
-  while IFS= read -r fname; do
-    [[ -z "${fname}" ]] && continue
-    eval "val=\"\${${arr_name}[${fname}]:-}\""
-    [[ -z "${val}" ]] && continue
+  local _ab_sch_fname _ab_sch_val
+  # Trailing newline is required: `printf '%s'` + while-read silently DROPS
+  # the last field (same data-loss class as the arr sort family fixed in
+  # 2.3.9 — the last line has no \n so read returns 1 and the body skips it).
+  while IFS= read -r _ab_sch_fname; do
+    [[ -z "${_ab_sch_fname}" ]] && continue
+    eval "_ab_sch_val=\"\${${arr_name}[${_ab_sch_fname}]:-}\""
+    [[ -z "${_ab_sch_val}" ]] && continue
 
     local rules
-    rules="$(_ab_sch_get_rules "${id}" "${fname}")"
+    rules="$(_ab_sch_get_rules "${id}" "${_ab_sch_fname}")"
     local r
     while IFS= read -r r; do
       case "${r}" in
         type:int)
-          val="${val%%.*}"
-          val="${val//[^0-9-]/}"
-          eval "${arr_name}[${fname}]=\"${val}\""
+          _ab_sch_val="${_ab_sch_val%%.*}"
+          _ab_sch_val="${_ab_sch_val//[^0-9-]/}"
+          printf -v "${arr_name}[${_ab_sch_fname}]" '%s' "${_ab_sch_val}"
           ;;
         type:bool)
-          case "${val}" in
-            true | 1 | yes | on | TRUE | YES) eval "${arr_name}[${fname}]=\"true\"" ;;
-            *) eval "${arr_name}[${fname}]=\"false\"" ;;
+          case "${_ab_sch_val}" in
+            true | 1 | yes | on | TRUE | YES) printf -v "${arr_name}[${_ab_sch_fname}]" '%s' "true" ;;
+            *) printf -v "${arr_name}[${_ab_sch_fname}]" '%s' "false" ;;
           esac
           ;;
       esac
-    done < <(printf '%s' "${rules}" | tr ';' '\n')
-  done < <(printf '%s' "${fields}" | tr $'\x01' '\n')
+    done < <(printf '%s\n' "${rules}" | tr ';' '\n')
+  done < <(printf '%s\n' "${fields}" | tr $'\x01' '\n')
 }
 
 # ---------------------------------------------------------------------------
@@ -288,12 +340,13 @@ ab::schema::describe() {
   local fields="${_AB_SCH_FIELDS["${id}"]:-}"
   [[ -z "${fields}" ]] && printf '  (no fields)\n' && return 0
   local fname
+  # Trailing newline: without it while-read silently drops the last field.
   while IFS= read -r fname; do
     [[ -z "${fname}" ]] && continue
     local rules
     rules="$(_ab_sch_get_rules "${id}" "${fname}")"
     printf '  \033[0;36m%-20s\033[0m  %s\n' "${fname}" "${rules//;/  }"
-  done < <(printf '%s' "${fields}" | tr $'\x01' '\n')
+  done < <(printf '%s\n' "${fields}" | tr $'\x01' '\n')
 }
 
 # ---------------------------------------------------------------------------

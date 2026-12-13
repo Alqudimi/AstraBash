@@ -50,7 +50,13 @@ ab::config::clear() {
   if [[ -n "${section}" ]]; then
     local k
     for k in "${!_AB_CONFIG_DATA[@]}"; do
-      [[ "${k}" == "${section}${_AB_CFG_SEP}"* ]] && unset "_AB_CONFIG_DATA[${k}]"
+      # Plain `if` — the old `[[ ]] && unset` made the loop (and therefore
+      # the whole function) return 1 whenever the LAST iterated key did not
+      # match the section, killing bare callers under set -e (reproduced:
+      # `ab::config::clear nosuchsec` → rc=1 with zero matches).
+      if [[ "${k}" == "${section}${_AB_CFG_SEP}"* ]]; then
+        unset "_AB_CONFIG_DATA[${k}]"
+      fi
     done
   else
     _AB_CONFIG_DATA=()
@@ -326,7 +332,11 @@ ab::config::export() {
     raw_key="${k#*${_AB_CFG_SEP}}"
     val="${_AB_CONFIG_DATA[${k}]}"
     local export_key="${prefix}${raw_key}"
-    export "${export_key}=${val}"
+    # Keys loaded from arbitrary files may not be valid shell identifiers
+    # (my-key, db.host...) — a failed export killed callers under set -e.
+    # Warn+skip instead (same contract as json::to_env / dotenv).
+    export "${export_key}=${val}" 2>/dev/null ||
+      printf '[config] WARN: cannot export invalid identifier: %s\n' "${raw_key}" >&2
   done
 }
 
@@ -368,7 +378,19 @@ ab::config::write_env() {
     tmp_out="${tmp_out}${raw_key}=${val}"$'\n'
   done
 
-  printf '%s' "${tmp_out}" | sort >"${file}"
+  # Same guarded atomic-style write as ab::store::set: auto-create the
+  # directory, and on failure return rc=1 with a clean message instead of
+  # letting the redirect abort the caller under set -e.
+  local dir
+  dir="$(dirname "${file}")"
+  [[ -d "${dir}" ]] || mkdir -p "${dir}" 2>/dev/null || {
+    printf '[config] ERROR: cannot create directory: %s\n' "${dir}" >&2
+    return 1
+  }
+  printf '%s' "${tmp_out}" | sort >"${file}" 2>/dev/null || {
+    printf '[config] ERROR: cannot write file: %s\n' "${file}" >&2
+    return 1
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -412,7 +434,16 @@ ab::config::write_ini() {
     output="${output}"$'\n'
   done
 
-  printf '%s' "${output}" >"${file}"
+  local dir
+  dir="$(dirname "${file}")"
+  [[ -d "${dir}" ]] || mkdir -p "${dir}" 2>/dev/null || {
+    printf '[config] ERROR: cannot create directory: %s\n' "${dir}" >&2
+    return 1
+  }
+  printf '%s' "${output}" >"${file}" 2>/dev/null || {
+    printf '[config] ERROR: cannot write file: %s\n' "${file}" >&2
+    return 1
+  }
 }
 
 # ---------------------------------------------------------------------------

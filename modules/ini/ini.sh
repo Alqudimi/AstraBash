@@ -214,7 +214,11 @@ ab::ini::to_env() {
     local val env_key
     val="$(ab::ini::get "${ns}" "${section}" "${key}")"
     env_key="${prefix}${key^^}"
-    export "${env_key}=${val}"
+    # INI keys are free-form data (my-key, db.host...) — many are invalid
+    # shell identifiers, and a failed export killed callers under set -e.
+    # Warn+skip instead (same contract as json::to_env / dotenv).
+    export "${env_key}=${val}" 2>/dev/null ||
+      printf '[ini] WARN: cannot export invalid identifier: %s\n' "${key}" >&2
   done
 }
 

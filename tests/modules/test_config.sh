@@ -241,6 +241,52 @@ for fn in load load_env load_ini load_kv get set has unset keys sections dump ex
 done
 
 # ────────────────────────────────────────────────────────────────────────────
+
+# ────────────────────────────────────────────────────────────────────────────
+_t_section "Regression: set -e hardening (2.3.10)"
+
+# 1) clear on a section with zero matches used to return 1 (trailing
+#    `[[ ]] && unset`) and killed bare callers under set -e.
+_T_R="$(bash -c '
+  set -euo pipefail
+  AB_BOOT_MODE="fast"; AB_PLUGINS_ENABLED=0
+  source "'"${AB_ROOT_DIR}"'/astrabash.sh"
+  ab::import config >/dev/null 2>&1
+  ab::config::set a 1
+  ab::config::set b 2
+  ab::config::clear nosuchsec
+  echo ALIVE
+' 2>/dev/null)"
+_t_eq "${_T_R}" "ALIVE" "clear zero-match section survives set -e"
+
+# 2) export with an invalid identifier key (from arbitrary files) used to
+#    kill callers under set -e; now warn+skip, valid keys still export.
+_T_R="$(bash -c '
+  set -euo pipefail
+  AB_BOOT_MODE="fast"; AB_PLUGINS_ENABLED=0
+  source "'"${AB_ROOT_DIR}"'/astrabash.sh"
+  ab::import config >/dev/null 2>&1
+  ab::config::set "my-key" v1
+  ab::config::set "good_key" v2
+  ab::config::export "" "T2_"
+  printf "%s|%s" "ALIVE" "${T2_good_key:-}"
+' 2>/dev/null)"
+_t_eq "${_T_R}" "ALIVE|v2" "export invalid identifier survives set -e"
+
+# 3) write_env auto-creates the target directory (store::set convention).
+ab::config::set cfg_a 1
+ab::config::write_env "${_CFG_TMP}/newdir/sub/x.env"
+[[ -s "${_CFG_TMP}/newdir/sub/x.env" ]] && _t_ok "write_env creates missing directories" || _t_fail "write_env dir creation" "file" "missing"
+
+# 4) write_env to an impossible target returns rc=1 cleanly (no abort).
+_CFG_BAD_RC=0
+ab::config::write_env "/dev/null/nope/x.env" >/dev/null 2>&1 || _CFG_BAD_RC=$?
+_t_eq "${_CFG_BAD_RC}" "1" "write_env impossible target rc=1"
+
+# 5) write_ini auto-creates directories too.
+ab::config::write_ini "${_CFG_TMP}/newdir/sub/y.ini"
+[[ -s "${_CFG_TMP}/newdir/sub/y.ini" ]] && _t_ok "write_ini creates missing directories" || _t_fail "write_ini dir creation" "file" "missing"
+
 printf "\n── Results ──\n"
 printf "  Passed:  %d\n" "${_t_pass}"
 printf "  Failed:  %d\n" "${_t_fail}"
