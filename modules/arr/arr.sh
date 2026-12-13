@@ -147,31 +147,88 @@ ab::arr::splice() {
 
 ab::arr::sort() {
   local arr_name="$1"
+  eval "local _len=\${#${arr_name}[@]}"
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
-  local sorted=()
-  IFS=$'\n' read -ra sorted < <(printf '%s\n' "${_arr[@]}" | sort)
-  eval "${arr_name}=(\"\${sorted[@]:-}\")"
+  local sorted=() line
+  # A single `read -ra` consumes ONE line — sorting (b a c) captured only
+  # "a" and silently DROPPED the rest (found 2026-12-14; the old test
+  # passed by checking the first element only). Collect every line.
+  # Length check uses the ORIGINAL array: (${arr[@]:-}) on an empty array
+  # yields one empty string, which would resurrect a phantom element.
+  if (( _len > 0 )); then
+    while IFS= read -r line; do
+      sorted+=("${line}")
+    done < <(printf '%s\n' "${_arr[@]}" | sort)
+  fi
+  # (${arr[@]:-}) on an empty source array yields one empty string;
+  # keep a truly empty array empty instead of resurrecting a
+  # phantom element.
+  if (( _len == 0 )); then
+    eval "${arr_name}=()"
+  else
+    eval "${arr_name}=(\"\${sorted[@]:-}\")"
+  fi
 }
 
 ab::arr::sort_desc() {
   local arr_name="$1"
+  eval "local _len=\${#${arr_name}[@]}"
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
-  local sorted=()
-  IFS=$'\n' read -ra sorted < <(printf '%s\n' "${_arr[@]}" | sort -r)
-  eval "${arr_name}=(\"\${sorted[@]:-}\")"
+  local sorted=() line
+  # Same single-read data-loss fix as ab::arr::sort.
+  if (( _len > 0 )); then
+    while IFS= read -r line; do
+      sorted+=("${line}")
+    done < <(printf '%s\n' "${_arr[@]}" | sort -r)
+  fi
+  # (${arr[@]:-}) on an empty source array yields one empty string;
+  # keep a truly empty array empty instead of resurrecting a
+  # phantom element.
+  if (( _len == 0 )); then
+    eval "${arr_name}=()"
+  else
+    eval "${arr_name}=(\"\${sorted[@]:-}\")"
+  fi
 }
 
-# Numeric sort
+# Numeric sort. MODE: alpha (default) | num | numeric | rnum — not a
+# key function; elements are compared as whole strings/numbers.
 ab::arr::sort_by() {
   local arr_name="$1" mode="${2:-alpha}"
+  eval "local _len=\${#${arr_name}[@]}"
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
-  local sorted=()
+  local sorted=() line
   case "${mode}" in
-    num | numeric) IFS=$'\n' read -ra sorted < <(printf '%s\n' "${_arr[@]}" | sort -n) ;;
-    rnum) IFS=$'\n' read -ra sorted < <(printf '%s\n' "${_arr[@]}" | sort -rn) ;;
-    *) IFS=$'\n' read -ra sorted < <(printf '%s\n' "${_arr[@]}" | sort) ;;
+    num | numeric)
+      if (( _len > 0 )); then
+        while IFS= read -r line; do
+          sorted+=("${line}")
+        done < <(printf '%s\n' "${_arr[@]}" | sort -n)
+      fi
+      ;;
+    rnum)
+      if (( _len > 0 )); then
+        while IFS= read -r line; do
+          sorted+=("${line}")
+        done < <(printf '%s\n' "${_arr[@]}" | sort -rn)
+      fi
+      ;;
+    *)
+      if (( _len > 0 )); then
+        while IFS= read -r line; do
+          sorted+=("${line}")
+        done < <(printf '%s\n' "${_arr[@]}" | sort)
+      fi
+      ;;
   esac
-  eval "${arr_name}=(\"\${sorted[@]:-}\")"
+  # (${arr[@]:-}) on an empty source array yields one empty string;
+  # keep a truly empty array empty instead of resurrecting a
+  # phantom element.
+  if (( _len == 0 )); then
+    eval "${arr_name}=()"
+  else
+    eval "${arr_name}=(\"\${sorted[@]:-}\")"
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -193,12 +250,16 @@ ab::arr::join() {
 
 ab::arr::split() {
   local input="$1" delim="${2:- }" arr_name="$3"
-  local IFS="${delim}"
-  eval "${arr_name}=()"
-  local item
-  while IFS="${delim}" read -r item; do
-    eval "${arr_name}+=(\"\${item}\")"
-  done <<<"${input}"
+  local items=()
+  # read -ra splits the line on IFS into real fields. The old
+  # while-read loop produced ONE element per LINE — for single-line
+  # input nothing was ever split ("x=1,y=2" stayed one element).
+  IFS="${delim}" read -ra items <<<"${input}" || true
+  if (( ${#items[@]} == 0 )); then
+    eval "${arr_name}=()"
+  else
+    eval "${arr_name}=(\"\${items[@]}\")"
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -224,8 +285,21 @@ ab::arr::map() {
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local result=() item mapped
   for item in "${_arr[@]:-}"; do
-    mapped="$("${func}" "${item}")"
+    # The callback may legitimately fail: its rc propagates as map's rc
+    # WITHOUT aborting the caller under set -e, and the elements mapped
+    # so far are still assigned (same contract as task::reduce, 2.3.6).
+    # Without the explicit capture the outcome depended on the caller's
+    # context: called inside `||`/`if`, bash suppressed set -e for the
+    # whole function and the failure was silently tolerated; called as
+    # a plain `x="$(map ...)"` it killed the caller. Deterministic now,
+    # whatever the calling context.
+    local _rc=0
+    mapped="$("${func}" "${item}")" || _rc=$?
     result+=("${mapped}")
+    if (( _rc != 0 )); then
+      eval "${result_name}=(\"\${result[@]:-}\")"
+      return "${_rc}"
+    fi
   done
   eval "${result_name}=(\"\${result[@]:-}\")"
 }
@@ -237,7 +311,15 @@ ab::arr::reduce() {
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local item
   for item in "${_arr[@]:-}"; do
-    acc="$("${func}" "${acc}" "${item}")"
+    # Same contract as task::reduce (2.3.6): the callback's rc propagates
+    # without aborting the caller under set -e, and the last accumulated
+    # value is still printed.
+    local _rc=0
+    acc="$("${func}" "${acc}" "${item}")" || _rc=$?
+    if (( _rc != 0 )); then
+      printf '%s' "${acc}"
+      return "${_rc}"
+    fi
   done
   printf '%s' "${acc}"
 }
@@ -345,6 +427,12 @@ ab::arr::shuffle() {
 ab::arr::random() {
   local arr_name="$1"
   eval "local _len=\${#${arr_name}[@]}"
+  # An empty array made $((RANDOM % 0)) divide by zero and abort the
+  # caller under set -e — fail clean instead.
+  if (( _len == 0 )); then
+    printf '[arr] WARN: ab::arr::random: array is empty\n' >&2
+    return 1
+  fi
   # shellcheck disable=SC2154
   eval "printf '%s' \"\${${arr_name}[$((RANDOM % _len))]}\""
 }
