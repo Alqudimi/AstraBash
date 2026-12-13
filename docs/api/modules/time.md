@@ -1,354 +1,282 @@
-# time — Time and Date
+# time — Date/Time Operations
 
-The `time` module provides date/time parsing, formatting, arithmetic, duration handling, timezone operations, and scheduling utilities.
+**العربية | [Arabic](time.ar.md)**
+
+The `time` module covers the four things every script needs from time:
+*read* the clock (now, epoch, parts), *format* it (custom patterns, ISO-8601,
+RFC 3339), *do arithmetic* (add/subtract/diff, comparisons), and *measure*
+(nam​ed high-resolution timers, human durations, sub-second sleeps). It uses
+Bash 5's `EPOCHSECONDS`/`printf %(...)T` when available and falls back to
+`date(1)`; timers use nanosecond clocks via the compat layer.
 
 ```bash
 ab::import time
 ```
 
+> **Accuracy note (2026-12-14, AstraBash 2.3.9).** This page documents the
+> **real** `time` API — all **30** exported functions, every example executed
+> before publication. This page previously documented a fictional API
+> (`ab::time::to_iso8601`, `ab::time::from_iso8601`, `ab::time::human`,
+> `ab::time::format_duration`, `ab::time::format_duration_ms`,
+> `ab::time::sleep_until`, `ab::time::throttle`, `ab::time::is_expired`,
+> `ab::time::is_between`, `ab::time::is_weekday`, `ab::time::is_weekend`,
+> `ab::time::days_in_month`, `ab::time::day_of_week`, `ab::time::convert`,
+> `ab::time::to_rfc2822`, `ab::time::elapsed`) — none of these exist. The
+> real names are `iso8601`, `parse`, `duration_human`, `sleep`,
+> `sleep_ms`, `weekday`, and so on; throttling lives in
+> [`task`](task.md)/[`retry`](retry.md). See the
+> [accuracy audit](../accuracy-audit.md).
+
+> **How to read this page.** Printers → capture with `x="$(...)"`. Timers are
+> **named** and in-memory: `timer_start` stores a nanosecond stamp under a
+> name, `timer_stop` prints elapsed milliseconds and clears the stamp,
+> `timer_elapsed` prints without clearing. Timer outputs below are
+> approximate (they measure real sleeps).
+
 ---
 
-## Current Time
+## Current time
 
 ### `ab::time::now`
 
-Print the current Unix timestamp (seconds since epoch).
+Print `YYYY-MM-DD HH:MM:SS` in local time.
 
 ```bash
-NOW="$(ab::time::now)"
+echo "$(ab::time::now)"   # → 2026-12-13 19:06:26 (example run)
 ```
 
-### `ab::time::now_ms`
+### `ab::time::epoch`
 
-Print current time in milliseconds.
+Print Unix seconds (integer).
 
 ```bash
-START="$(ab::time::now_ms)"
-do_work
-ELAPSED=$(( $(ab::time::now_ms) - START ))
-ab::log::info "Elapsed: $(ab::time::format_duration_ms "${ELAPSED}")"
+echo "$(ab::time::epoch)"   # → 1797188786 (example run)
 ```
 
-### `ab::time::now_ns`
+### `ab::time::now_ms` / `ab::time::now_ns`
 
-Print current time in nanoseconds (requires `date` with `%N` support).
-
-### `ab::time::date [FORMAT]`
-
-Print the current date/time in a given format. Default: `%Y-%m-%d %H:%M:%S`.
+Print high-resolution milliseconds / nanoseconds — for measuring code paths.
 
 ```bash
-ab::time::date                      # → 2026-05-31 14:22:00
-ab::time::date "%Y%m%d"             # → 20260531
-ab::time::date "%H:%M:%S"           # → 14:22:00
-ab::time::date "%Y-%m-%dT%H:%M:%SZ" # → ISO 8601
-ab::time::date "%A, %B %d %Y"       # → Saturday, May 31 2026
+echo "$(ab::time::now_ms)"   # → 1797188786184 (example run)
+echo "$(ab::time::now_ns)"   # → 1797189019033016000 (example run)
 ```
 
 ---
 
-## Parsing
+## Date parts
 
-### `ab::time::parse DATETIME_STRING [FORMAT]`
+### `ab::time::date` / `year` / `month` / `day` / `hour` / `minute` / `second` / `weekday`
 
-Parse a date/time string to Unix timestamp.
+One printer per part; numeric parts are zero-padded two digits; `weekday`
+prints the day name.
 
 ```bash
-TS="$(ab::time::parse "2026-05-31 14:22:00")"
-TS="$(ab::time::parse "2026-05-31T14:22:00Z" "%Y-%m-%dT%H:%M:%SZ")"
-TS="$(ab::time::parse "May 31, 2026" "%B %d, %Y")"
+echo "$(ab::time::date)"     # → 2026-12-13
+echo "$(ab::time::year)"     # → 2026
+echo "$(ab::time::month)"    # → 12
+echo "$(ab::time::day)"      # → 13
+echo "$(ab::time::hour)"     # → 19
+echo "$(ab::time::minute)"   # → 06
+echo "$(ab::time::second)"   # → 26
+echo "$(ab::time::weekday)"  # → Sunday
 ```
 
-### `ab::time::from_iso8601 STRING`
+### `ab::time::utc` / `ab::time::local` / `ab::time::timezone`
 
-Parse an ISO 8601 string.
+UTC stamp, local stamp with zone name, and the zone name alone.
 
 ```bash
-TS="$(ab::time::from_iso8601 "2026-05-31T14:22:00Z")"
-TS="$(ab::time::from_iso8601 "2026-05-31T14:22:00+05:00")"
+echo "$(ab::time::utc)"       # → 2026-12-13 19:06:26
+echo "$(ab::time::local)"     # → 2026-12-13 19:06:26 UTC
+echo "$(ab::time::timezone)"  # → UTC
 ```
 
 ---
 
 ## Formatting
 
-### `ab::time::format TIMESTAMP [FORMAT]`
+### `ab::time::format [FMT] [EPOCH]`
 
-Format a Unix timestamp.
+Format now (or the given epoch) with a `strftime` pattern (default
+`%Y-%m-%d %H:%M:%S`). Works on GNU and BSD `date`.
 
 ```bash
-ab::time::format "${TS}" "%Y-%m-%d"            # → 2026-05-31
-ab::time::format "${TS}" "%H:%M:%S"            # → 14:22:00
-ab::time::format "${TS}" "%A"                  # → Saturday
-ab::time::format "${TS}" "%B %d, %Y %H:%M:%S" # → May 31, 2026 14:22:00
+echo "$(ab::time::format '%d/%m/%Y')"                 # → 13/12/2026
+echo "$(ab::time::format '%Y-%m-%d %H:%M' 1797188786)" # → 2026-12-13 19:06
 ```
 
-### `ab::time::to_iso8601 TIMESTAMP`
+### `ab::time::iso8601 [EPOCH]`
 
-Format as ISO 8601.
+Print ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`) for now or the given epoch.
 
 ```bash
-ab::time::to_iso8601 "${TS}"   # → 2026-05-31T14:22:00Z
+echo "$(ab::time::iso8601)"             # → 2026-12-13T19:06:26Z
+echo "$(ab::time::iso8601 1700000000)"  # → 2023-11-14T22:13:20Z
 ```
 
-### `ab::time::to_rfc2822 TIMESTAMP`
+### `ab::time::rfc3339`
 
-Format for email/HTTP headers.
-
-```bash
-ab::time::to_rfc2822 "${TS}"   # → Sat, 31 May 2026 14:22:00 +0000
-```
-
-### `ab::time::human TIMESTAMP`
-
-Format as human-readable relative time.
+Print RFC 3339 UTC with explicit offset (`+00:00`).
 
 ```bash
-ab::time::human "${OLD_TS}"   # → "3 hours ago", "2 days ago", "just now"
+echo "$(ab::time::rfc3339)"   # → 2026-12-13T19:06:26+00:00
 ```
 
 ---
 
 ## Arithmetic
 
-### `ab::time::add TIMESTAMP AMOUNT UNIT`
+### `ab::time::add EPOCH AMOUNT [UNIT]` / `ab::time::sub EPOCH AMOUNT [UNIT]`
 
-Add time to a timestamp. Units: `seconds`, `minutes`, `hours`, `days`, `weeks`, `months`, `years`.
+Shift an epoch by AMOUNT. UNIT (default `seconds`) accepts the prefixes:
+`second*`, `minute*`, `hour*`, `day*`, `week*`, `month*` (30 d), `year*`
+(365 d) — month/year are fixed-length approximations, not calendar-aware.
 
 ```bash
-TOMORROW="$(ab::time::add "$(ab::time::now)" 1 days)"
-NEXT_HOUR="$(ab::time::add "$(ab::time::now)" 1 hours)"
-IN_30MIN="$(ab::time::add "$(ab::time::now)" 30 minutes)"
+e="$(ab::time::epoch)"
+e2="$(ab::time::add "$e" 90 minutes)"
+echo "$e2"                                     # → 1797194186 (example run)
+echo "$(ab::time::sub "$e2" 1 day)"            # → 1797107786 (example run)
 ```
 
-### `ab::time::sub TIMESTAMP AMOUNT UNIT`
+### `ab::time::diff FROM TO [UNIT]`
 
-Subtract time.
+Print `TO − FROM` in the given unit: `seconds` (default) | `minutes` |
+`hours` | `days`.
 
 ```bash
-YESTERDAY="$(ab::time::sub "$(ab::time::now)" 1 days)"
-LAST_WEEK="$(ab::time::sub "$(ab::time::now)" 7 days)"
+e="$(ab::time::epoch)"; e2="$(ab::time::add "$e" 90 minutes)"
+echo "$(ab::time::diff "$e" "$e2")"             # → 5400
+echo "$(ab::time::diff "$e" "$e2" minutes)"     # → 90
 ```
 
-### `ab::time::diff TS1 TS2 [UNIT]`
+### `ab::time::is_before A B` / `ab::time::is_after A B`
 
-Calculate the difference between two timestamps.
+Predicates on two epochs.
 
 ```bash
-DIFF="$(ab::time::diff "${START}" "${END}" seconds)"
-DIFF="$(ab::time::diff "${START}" "${END}" minutes)"
-DIFF="$(ab::time::diff "${START}" "${END}" hours)"
+e="$(ab::time::epoch)"; e2="$(ab::time::add "$e" 90 minutes)"
+ab::time::is_before "$e" "$e2" && echo yes || echo no   # → yes
+ab::time::is_after  "$e" "$e2" && echo yes || echo no   # → no
 ```
 
-### `ab::time::elapsed START_TS`
+### `ab::time::parse DATE_STRING`
 
-Print seconds elapsed since START_TS.
-
-```bash
-START="$(ab::time::now)"
-do_long_work
-ELAPSED="$(ab::time::elapsed "${START}")"
-ab::log::info "Work took ${ELAPSED}s"
-```
-
----
-
-## Comparison
-
-### `ab::time::is_before TS1 TS2`
-
-Exit 0 if TS1 < TS2.
+Convert a date string to epoch seconds (GNU `date -d`, BSD fallback, then
+`python3` ISO fallback).
 
 ```bash
-DEADLINE="$(ab::time::parse "2026-12-31 23:59:59")"
-ab::time::is_before "$(ab::time::now)" "${DEADLINE}" || \
-  ab::log::fatal "Deadline has passed!"
-```
-
-### `ab::time::is_after TS1 TS2`
-
-Exit 0 if TS1 > TS2.
-
-### `ab::time::is_between TS START END`
-
-Exit 0 if TS is within the range [START, END].
-
-### `ab::time::is_expired TS`
-
-Exit 0 if the timestamp is in the past.
-
-```bash
-if ab::time::is_expired "${TOKEN_EXPIRY}"; then
-  ab::log::warn "Token has expired — refreshing"
-  refresh_token
-fi
+echo "$(ab::time::parse '2026-12-14T10:00:00')"   # → 1797242400
 ```
 
 ---
 
-## Duration Formatting
+## Sleeps
 
-### `ab::time::format_duration SECONDS`
+### `ab::time::sleep SECONDS` / `ab::time::sleep_ms MILLISECONDS`
 
-Format a number of seconds as a human-readable duration.
-
-```bash
-ab::time::format_duration 3661    # → 1h 1m 1s
-ab::time::format_duration 90      # → 1m 30s
-ab::time::format_duration 45      # → 45s
-ab::time::format_duration 3600    # → 1h
-```
-
-### `ab::time::format_duration_ms MILLISECONDS`
-
-Format milliseconds.
+Plain sleep and millisecond-precision sleep (awk converts ms → fractional
+seconds).
 
 ```bash
-ab::time::format_duration_ms 5432    # → 5.4s
-ab::time::format_duration_ms 75000   # → 1m 15s
+ab::time::sleep 1        # one second
+ab::time::sleep_ms 50    # fifty milliseconds — verified
 ```
 
 ---
 
-## Calendar Utilities
+## Named timers
 
-### `ab::time::year [TIMESTAMP]`
+### `ab::time::timer_start [NAME]`
 
-Print the year (current time if no timestamp).
+Record a nanosecond stamp under NAME (default `default`).
 
-```bash
-YEAR="$(ab::time::year)"
-```
+### `ab::time::timer_stop [NAME]`
 
-### `ab::time::month [TIMESTAMP]`
+Print elapsed **milliseconds** since `timer_start NAME` and clear the stamp.
+Prints `0` when no stamp exists (and does not abort under `set -e`).
 
-Print the month number (1–12).
+### `ab::time::timer_elapsed [NAME]`
 
-### `ab::time::day [TIMESTAMP]`
-
-Print the day of the month (1–31).
-
-### `ab::time::hour [TIMESTAMP]`
-
-Print the hour (0–23).
-
-### `ab::time::minute [TIMESTAMP]`
-
-Print the minute (0–59).
-
-### `ab::time::day_of_week [TIMESTAMP]`
-
-Print the day of the week: `monday`, `tuesday`, etc.
-
-### `ab::time::is_weekday [TIMESTAMP]`
-
-Exit 0 if the timestamp is a weekday (Mon–Fri).
+Same as `timer_stop` but **keeps** the stamp — safe to poll while work is
+still running.
 
 ```bash
-ab::time::is_weekday || ab::log::warn "Running on a weekend"
-```
+ab::time::timer_start build
+sleep 0.15
+echo "$(ab::time::timer_stop build)"    # → 154  (≈150 ms + overhead)
 
-### `ab::time::is_weekend [TIMESTAMP]`
-
-Exit 0 if Saturday or Sunday.
-
-### `ab::time::days_in_month YEAR MONTH`
-
-Print the number of days in the given month.
-
-```bash
-ab::time::days_in_month 2024 2   # → 29 (2024 is a leap year)
+ab::time::timer_start api
+sleep 0.05
+echo "$(ab::time::timer_elapsed api)"   # → 53
+ab::time::timer_stop api >/dev/null     # clear the stamp
 ```
 
 ---
 
-## Timezones
+## Human durations
 
-### `ab::time::timezone`
+### `ab::time::duration_human SECONDS`
 
-Print the system timezone.
+Render seconds as `Nd Nh Nm Ns`, skipping zero units.
 
 ```bash
-ab::time::timezone   # → UTC, America/New_York, etc.
+echo "$(ab::time::duration_human 90061)"   # → 1d 1h 1m 1s
+echo "$(ab::time::duration_human 125)"     # → 2m 5s
 ```
 
-### `ab::time::convert TIMESTAMP FROM_TZ TO_TZ`
-
-Convert a timestamp between timezones.
+Pair it with a timer for readable reports:
 
 ```bash
-UTC_TS="$(ab::time::now)"
-NY_TS="$(ab::time::convert "${UTC_TS}" "UTC" "America/New_York")"
-```
-
----
-
-## Scheduling / Rate Limiting
-
-### `ab::time::sleep_until TIMESTAMP`
-
-Sleep until the given timestamp.
-
-```bash
-NEXT_RUN="$(ab::time::add "$(ab::time::now)" 1 hours)"
-ab::time::sleep_until "${NEXT_RUN}"
-```
-
-### `ab::time::throttle NAME INTERVAL_SECS`
-
-Rate-limit an operation. Returns immediately if called too soon.
-
-```bash
-# Don't send more than 1 alert per 5 minutes
-if ab::time::throttle "alert_${SERVICE}" 300; then
-  ab::notify::error "Service Down" "${SERVICE}"
-fi
+ab::time::timer_start job
+do_work   # your function
+ms="$(ab::time::timer_stop job)"
+echo "job took $(ab::time::duration_human $((ms / 1000)))"
 ```
 
 ---
 
-## Production Example: Scheduled Backup
+## Function inventory (all 30 exports)
 
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-source astrabash.sh
-ab::import time log file
-
-BACKUP_DIR="/backups"
-SOURCE_DIR="/var/data"
-RETENTION_DAYS=30
-
-TIMESTAMP="$(ab::time::date "%Y%m%d_%H%M%S")"
-BACKUP_NAME="backup_${TIMESTAMP}.tar.gz"
-
-ab::log::info "Starting backup: ${BACKUP_NAME}"
-START="$(ab::time::now_ms)"
-
-tar -czf "${BACKUP_DIR}/${BACKUP_NAME}" "${SOURCE_DIR}"
-
-ELAPSED="$(ab::time::format_duration_ms "$(( $(ab::time::now_ms) - START ))")"
-ab::log::success "Backup complete in ${ELAPSED}"
-
-# Clean up old backups
-CUTOFF="$(ab::time::sub "$(ab::time::now)" "${RETENTION_DAYS}" days)"
-DELETED=0
-
-while IFS= read -r backup_file; do
-  FILE_TS="$(ab::file::mtime "${backup_file}")"
-  if ab::time::is_before "${FILE_TS}" "${CUTOFF}"; then
-    ab::file::delete "${backup_file}"
-    DELETED=$(( DELETED + 1 ))
-  fi
-done < <(ab::file::glob "${BACKUP_DIR}/backup_*.tar.gz")
-
-ab::log::info "Deleted ${DELETED} old backups (older than ${RETENTION_DAYS} days)"
-```
+| Function | Kind | Purpose |
+| --- | --- | --- |
+| `ab::time::now` | printer | local `YYYY-MM-DD HH:MM:SS` |
+| `ab::time::now_ms` | printer | epoch milliseconds |
+| `ab::time::now_ns` | printer | epoch nanoseconds |
+| `ab::time::epoch` | printer | epoch seconds |
+| `ab::time::date` | printer | `YYYY-MM-DD` |
+| `ab::time::year` | printer | `YYYY` |
+| `ab::time::month` | printer | `MM` |
+| `ab::time::day` | printer | `DD` |
+| `ab::time::hour` | printer | `HH` |
+| `ab::time::minute` | printer | `MM` |
+| `ab::time::second` | printer | `SS` |
+| `ab::time::weekday` | printer | day name |
+| `ab::time::utc` | printer | UTC stamp |
+| `ab::time::local` | printer | local stamp + zone |
+| `ab::time::timezone` | printer | zone name |
+| `ab::time::format` | printer | strftime, optional epoch |
+| `ab::time::iso8601` | printer | ISO-8601 UTC |
+| `ab::time::rfc3339` | printer | RFC 3339 UTC |
+| `ab::time::add` | printer | epoch + amount |
+| `ab::time::sub` | printer | epoch − amount |
+| `ab::time::diff` | printer | TO−FROM in unit |
+| `ab::time::is_before` | predicate | A < B |
+| `ab::time::is_after` | predicate | A > B |
+| `ab::time::parse` | printer | string → epoch |
+| `ab::time::sleep` | action | sleep seconds |
+| `ab::time::sleep_ms` | action | sleep milliseconds |
+| `ab::time::timer_start` | action | start named timer |
+| `ab::time::timer_stop` | printer | elapsed ms, clears |
+| `ab::time::timer_elapsed` | printer | elapsed ms, keeps |
+| `ab::time::duration_human` | printer | human duration |
 
 ---
 
-## See Also
+## Related modules
 
-- [format module](../index.md#format) — `format::duration_s`, `format::duration_ms`
-- [store module](../index.md#store) — TTL-based key caching with time expiry
-- [task module](../index.md#task) — async scheduling
+- [`bench`](bench.md) — statistical benchmarking built on timers.
+- [`validate`](validate.md) — `is_date`/`is_time` shape checks.
+- [`task`](task.md) — run work in the background and measure/wait on it.
+- [`retry`](retry.md) — bounded retries with delays between attempts.

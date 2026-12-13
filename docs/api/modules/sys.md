@@ -1,368 +1,357 @@
-# sys — System Management
+# sys — System Information
 
-The `sys` module provides low-level system management utilities: process control, resource limits, signal handling helpers, system calls, and runtime environment inspection.
+**العربية | [Arabic](sys.ar.md)**
+
+The `sys` module answers the question *what machine and environment am I
+running on?* — operating system, kernel, CPU, memory, disk, uptime, load,
+current user, and service-manager queries. Every value is read directly from
+the operating system (`/proc`, `uname`, `df`, `id`, …) and printed to stdout,
+so you capture it with `var="$(ab::sys::…)"`.
 
 ```bash
 ab::import sys
 ```
 
----
+> **Accuracy note (2026-12-14, AstraBash 2.3.9).** This page documents the
+> **real** `sys` API — all **32** exported functions. Every example below was
+> executed before publication and its output captured verbatim (values vary
+> per machine; the shape does not). This page previously documented a
+> fictional API (`ab::sys::pid`, `ab::sys::ppid`, `ab::sys::kill`, …) that
+> does not exist anywhere in the framework — process tools live in
+> [`proc`](proc.md) and [`task`](task.md); see the
+> [accuracy audit](../accuracy-audit.md).
 
-## Process Management
-
-### `ab::sys::pid`
-
-Print the current process ID.
-
-```bash
-ab::log::info "PID: $(ab::sys::pid)"
-```
-
-### `ab::sys::ppid`
-
-Print the parent process ID.
-
-### `ab::sys::pid_exists PID`
-
-Exit 0 if a process with that PID is running.
-
-```bash
-ab::sys::pid_exists "${WORKER_PID}" || ab::log::warn "Worker died"
-```
-
-### `ab::sys::pid_name PID`
-
-Print the process name for a given PID.
-
-```bash
-ab::sys::pid_name "$$"   # → bash
-```
-
-### `ab::sys::kill PID [SIGNAL]`
-
-Send a signal to a process. Default: SIGTERM.
-
-```bash
-ab::sys::kill "${PID}"
-ab::sys::kill "${PID}" SIGKILL
-ab::sys::kill "${PID}" SIGHUP   # reload config
-```
-
-### `ab::sys::kill_wait PID [TIMEOUT_SECS]`
-
-Send SIGTERM and wait for the process to exit. Sends SIGKILL after timeout.
-
-```bash
-ab::sys::kill_wait "${PID}" 10   # graceful 10s, then force-kill
-```
-
-### `ab::sys::wait_for_pid PID [TIMEOUT_SECS]`
-
-Block until a process exits or timeout.
-
-```bash
-ab::sys::wait_for_pid "${PID}" 30
-```
+> **How to read this page.** Printers write their result to stdout — capture
+> with `x="$(ab::sys::os)"`. Predicates return 0 (true) / 1 (false) and never
+> print — use them inside `if`/`&&`/`||`. Cached values (marked *cached*)
+> are computed once per shell and reused.
 
 ---
 
-## Resource Limits
+## Operating system
 
-### `ab::sys::get_ulimit RESOURCE`
+### `ab::sys::os`
 
-Print current ulimit for a resource. Resources: `files`, `procs`, `stack`, `core`, `mem`.
+Print the OS identifier: `linux` | `macos` | `windows` | `freebsd` | `unknown`. *Cached.*
 
 ```bash
-MAX_FILES="$(ab::sys::get_ulimit files)"
-ab::log::info "Max open files: ${MAX_FILES}"
+os="$(ab::sys::os)"
+echo "os=$os"            # → os=linux
 ```
 
-### `ab::sys::set_ulimit RESOURCE VALUE`
+### `ab::sys::os_family`
 
-Set a resource limit for the current shell and child processes.
+Collapse the OS into a family: `unix` (linux/macos/freebsd) | `windows` | `unknown`.
 
 ```bash
-ab::sys::set_ulimit files 65536
+echo "family=$(ab::sys::os_family)"   # → family=unix
 ```
 
-### `ab::sys::memory_usage_bytes`
+### `ab::sys::os_version`
 
-Print current process RSS in bytes.
+Print the human OS version (from `/etc/os-release` `PRETTY_NAME`, or
+`sw_vers` on macOS, or `uname -r` as last resort).
 
 ```bash
-MEM="$(ab::sys::memory_usage_bytes)"
-ab::log::info "Memory: $(ab::format::bytes "${MEM}")"
+echo "$(ab::sys::os_version)"   # → Debian GNU/Linux 13 (trixie)
+```
+
+### `ab::sys::arch`
+
+Print the machine architecture (`uname -m`).
+
+```bash
+echo "$(ab::sys::arch)"   # → x86_64
+```
+
+### `ab::sys::hostname`
+
+Print the hostname, or the literal `unknown` if it cannot be determined.
+
+```bash
+host="$(ab::sys::hostname)"   # → e.g. c-6b1eeb30-1463cd94-31b6394fffcf
+```
+
+### `ab::sys::kernel`
+
+Print the kernel release (`uname -r`).
+
+```bash
+echo "$(ab::sys::kernel)"   # → 5.10.134-013.15.kangaroo.al8.x86_64
 ```
 
 ---
 
-## Executable Discovery
+## CPU and memory
 
-### `ab::sys::which CMD`
+### `ab::sys::cpu_count`
 
-Print full path to an executable, or empty string if not found.
+Print the number of CPU cores. *Cached (300 s).*
 
 ```bash
-JQ="$(ab::sys::which jq)"
-if [[ -n "${JQ}" ]]; then
-  ab::log::info "jq found at: ${JQ}"
-fi
+echo "$(ab::sys::cpu_count)"   # → 2
 ```
 
-### `ab::sys::has_cmd CMD`
+### `ab::sys::cpu_model`
 
-Exit 0 if a command is available in PATH.
+Print the CPU model string (may be empty on exotic platforms).
 
 ```bash
-ab::sys::has_cmd jq       || ab::log::warn "jq not installed — using fallback"
-ab::sys::has_cmd shellcheck || ab::log::fatal "shellcheck required"
+echo "$(ab::sys::cpu_model)"   # → Intel(R) Xeon(R) Processor
 ```
 
-### `ab::sys::require_cmd CMD [MESSAGE]`
+### `ab::sys::memory_total`
 
-Fatal error if command is not available.
+Print **total** RAM in bytes (integer).
 
 ```bash
-ab::sys::require_cmd git "Git is required. Install: apt-get install git"
-ab::sys::require_cmd jq
+echo "$(ab::sys::memory_total)"   # → 4237889536
 ```
 
-### `ab::sys::cmd_version CMD [ARGS...]`
+### `ab::sys::memory_free`
 
-Print the version of a command.
+Print **available** RAM in bytes (Linux: `MemAvailable`).
 
 ```bash
-ab::sys::cmd_version git "--version"   # → git version 2.39.0
-ab::sys::cmd_version bash "--version" | head -1
+echo "$(ab::sys::memory_free)"   # → 3738718208
+```
+
+### `ab::sys::memory_used_pct`
+
+Print the used-memory percentage with one decimal place (e.g. `11.8`).
+Prints `0` when total is 0.
+
+```bash
+echo "$(ab::sys::memory_used_pct)"   # → 11.8
 ```
 
 ---
 
-## Environment
+## Disk
 
-### `ab::sys::env_list`
+### `ab::sys::disk_total [PATH]`
 
-Print all environment variables (name=value pairs).
+Print the total size of the filesystem holding PATH (default `/`) in **bytes**.
 
 ```bash
-ab::sys::env_list | grep "^AB_"
+echo "$(ab::sys::disk_total /)"     # → 10531131392
+echo "$(ab::sys::disk_total /home)" # → size of /home's filesystem
 ```
 
-### `ab::sys::path_list`
+### `ab::sys::disk_free [PATH]`
 
-Print PATH entries (one per line).
+Print free space in **bytes** for PATH's filesystem.
 
 ```bash
-while IFS= read -r dir; do
-  ab::log::info "PATH entry: ${dir}"
-done < <(ab::sys::path_list)
+echo "$(ab::sys::disk_free /)"   # → 8561799168
 ```
 
-### `ab::sys::path_add DIR [POSITION]`
+### `ab::sys::disk_used_pct [PATH]`
 
-Add a directory to PATH. Position: `prepend` (default) or `append`.
+Print used-space percentage (integer, no `%` sign) for PATH.
 
 ```bash
-ab::sys::path_add "$HOME/.local/bin"
-ab::sys::path_add "/opt/mytools/bin" append
+echo "$(ab::sys::disk_used_pct /)"   # → 15
+```
+
+> Prefer [`ab::fmt::bytes`](fmt.md) to render these byte counts humanly:
+> `ab::fmt::bytes "$(ab::sys::disk_free /)"`.
+
+---
+
+## Runtime and load
+
+### `ab::sys::uptime`
+
+Print uptime as `Nd Nh Nm` (days, hours, minutes).
+
+```bash
+echo "$(ab::sys::uptime)"   # → 0d 0h 4m
+```
+
+### `ab::sys::load_avg`
+
+Print the three load averages (1/5/15 min), space-separated.
+
+```bash
+echo "$(ab::sys::load_avg)"   # → 0.04 0.11 0.06
+```
+
+### `ab::sys::temp_dir`
+
+Print the temp directory: `$TMPDIR` or `/tmp`.
+
+```bash
+tmp="$(ab::sys::temp_dir)"   # → /tmp
+```
+
+---
+
+## Identity and shell
+
+### `ab::sys::whoami`
+
+Print the current user name (`id -un`, fallback `whoami`, fallback `unknown`).
+
+```bash
+echo "$(ab::sys::whoami)"   # → z
+```
+
+### `ab::sys::is_root`
+
+Predicate: true when the effective UID is 0.
+
+```bash
+ab::sys::is_root && echo "running as root" || echo "not root"
+# → not root
+```
+
+### `ab::sys::shell_type`
+
+Print the shell running the framework: `bash` or `zsh`.
+
+```bash
+echo "$(ab::sys::shell_type)"   # → bash
+```
+
+### `ab::sys::shell_version`
+
+Print the shell's version string.
+
+```bash
+echo "$(ab::sys::shell_version)"   # → 5.2.37(1)-release
+```
+
+### `ab::sys::env_var NAME [DEFAULT]`
+
+Print the environment variable NAME, or DEFAULT when unset/empty.
+Never aborts under `set -u` (the lookup is indirect and guarded).
+
+```bash
+echo "$(ab::sys::env_var HOME)"                        # → /home/z
+echo "$(ab::sys::env_var MISSING_XYZ fallback!)"       # → fallback!
 ```
 
 ### `ab::sys::path_contains DIR`
 
-Exit 0 if the directory is in PATH.
+Predicate: true when DIR is already on `$PATH`.
 
 ```bash
-ab::sys::path_contains "$HOME/.local/bin" || ab::sys::path_add "$HOME/.local/bin"
+ab::sys::path_contains /usr/bin && echo "yes" || echo "no"    # → yes
+ab::sys::path_contains /no/such/dir && echo "yes" || echo "no" # → no
 ```
 
 ---
 
-## Timing
+## Environment detection
 
-### `ab::sys::timestamp`
+### `ab::sys::is_container`
 
-Print current Unix timestamp (seconds).
-
-```bash
-START="$(ab::sys::timestamp)"
-do_work
-ELAPSED=$(( $(ab::sys::timestamp) - START ))
-```
-
-### `ab::sys::timestamp_ms`
-
-Print current Unix timestamp in milliseconds.
+Predicate: true inside Docker/LXC/Kubernetes (checks `/.dockerenv`,
+`/run/.containerenv`, `/proc/1/cgroup`).
 
 ```bash
-START="$(ab::sys::timestamp_ms)"
-# ...
-ELAPSED_MS=$(( $(ab::sys::timestamp_ms) - START ))
-ab::log::info "Elapsed: $(ab::format::duration_ms "${ELAPSED_MS}")"
+ab::sys::is_container && echo "in container" || echo "bare metal"
+# → in container
 ```
 
-### `ab::sys::date [FORMAT]`
+### `ab::sys::is_linux` / `ab::sys::is_mac` / `ab::sys::is_wsl`
 
-Print formatted date. Default format: `%Y-%m-%d %H:%M:%S`.
+Predicates for platform branches.
 
 ```bash
-ab::sys::date                    # → 2026-05-31 14:22:00
-ab::sys::date "%Y%m%d"           # → 20260531
-ab::sys::date "%Y-%m-%dT%H:%M:%SZ"  # → ISO 8601
+ab::sys::is_linux && echo "linux=yes"    # → linux=yes
+ab::sys::is_mac   && echo "mac=yes" || echo "mac=no"   # → mac=no
+ab::sys::is_wsl   && echo "wsl=yes" || echo "wsl=no"   # → wsl=no
 ```
+
+> For richer platform facts (distro, package manager, CI name, init system)
+> use the [`os`](os.md) module — `sys` and `os` overlap only on the basics.
 
 ---
 
-## Temporary Files
+## Service management
 
-### `ab::sys::tmpdir`
+These functions talk to the system's service manager (`systemctl`, then
+`service`). They require root/sudo for start/stop and are no-ops of
+AstraBash itself — the framework just forwards the call.
 
-Print the system temp directory (`/tmp` on Linux, `$TMPDIR` on macOS).
+### `ab::sys::service_status NAME`
 
-```bash
-WORK="$(ab::sys::tmpdir)/my-script.$$"
-mkdir -p "${WORK}"
-```
-
-### `ab::sys::mktemp [TEMPLATE]`
-
-Create a temp file and print its path.
+Print the service state and return 0 only when the service is active.
+On a manager that is installed but not running (common inside containers),
+stdout is empty and the return code is non-zero.
 
 ```bash
-TMP="$(ab::sys::mktemp)"
-ab::sys::mktemp "prefix.XXXXXX"
-```
-
-### `ab::sys::mktemp_dir [TEMPLATE]`
-
-Create a temp directory.
-
-```bash
-TMPDIR="$(ab::sys::mktemp_dir)"
-```
-
----
-
-## Script Utilities
-
-### `ab::sys::script_dir`
-
-Print the directory containing the currently running script (Bash + Zsh compatible).
-
-```bash
-SCRIPT_DIR="$(ab::sys::script_dir)"
-source "${SCRIPT_DIR}/lib/helpers.sh"
-```
-
-### `ab::sys::script_path`
-
-Print the full path of the currently running script.
-
-### `ab::sys::is_interactive`
-
-Exit 0 if the shell is interactive.
-
-```bash
-if ab::sys::is_interactive; then
-  ab::log::info "Interactive session"
+if ab::sys::service_status sshd; then
+  echo "sshd is active"
 else
-  ab::log::disable_color
+  echo "sshd not active (rc=$?) — empty stdout when no manager is running"
 fi
+# → sshd not active (rc=1) — empty stdout when no manager is running
 ```
 
-### `ab::sys::is_sourced`
+### `ab::sys::service_start NAME` / `ab::sys::service_stop NAME`
 
-Exit 0 if the current script is being sourced (not executed).
+Start/stop a system service via `systemctl` or `service`. Throws a typed
+error (`AB_ERR_UNSUPPORTED`) when no service manager exists at all.
 
 ```bash
-ab::sys::is_sourced || ab::log::fatal "This file must be sourced, not executed"
+ab::sys::service_start nginx   # requires root; not run during verification
+ab::sys::service_stop  nginx
 ```
 
-### `ab::sys::bash_version`
+### `ab::sys::reboot` / `ab::sys::shutdown`
 
-Print the Bash version as `MAJOR.MINOR.PATCH`.
-
-```bash
-if [[ "$(ab::sys::bash_version_major)" -lt 5 ]]; then
-  ab::log::warn "Bash 5+ recommended for optimal performance"
-fi
-```
-
-### `ab::sys::bash_version_major`
-
-Print the Bash major version integer.
+Reboot / power off the machine (`reboot`/`poweroff`, or via `sudo` when not
+root). **Destructive — there is no dry run.** Not executed during
+verification for obvious reasons.
 
 ---
 
-## System Calls
+## Function inventory (all 32 exports)
 
-### `ab::sys::nproc`
-
-Print the number of available CPU cores (alias for `os::cpu_count`).
-
-```bash
-ab::task::set_max_jobs "$(ab::sys::nproc)"
-```
-
-### `ab::sys::sleep SECONDS`
-
-Sleep for SECONDS (supports fractional).
-
-```bash
-ab::sys::sleep 0.5
-ab::sys::sleep 2
-```
-
-### `ab::sys::reboot [DELAY_SECS]`
-
-Reboot the system after optional delay.
-
-```bash
-ab::os::is_root || ab::log::fatal "Root required for reboot"
-ab::sys::reboot 30
-```
-
----
-
-## Production Example: System Health Check
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-source astrabash.sh
-ab::import sys os log format
-
-ab::log::section "System Health Report — $(ab::sys::date)"
-
-# Check required tools
-REQUIRED_CMDS=("curl" "git" "jq" "awk" "sed")
-for cmd in "${REQUIRED_CMDS[@]}"; do
-  if ab::sys::has_cmd "${cmd}"; then
-    ab::log::info "  ✔ ${cmd} ($(ab::sys::which "${cmd}"))"
-  else
-    ab::log::error "  ✖ ${cmd} — NOT FOUND"
-  fi
-done
-
-# Resource check
-FREE_DISK="$(ab::os::disk_free /)"
-FREE_MEM="$(ab::os::free_memory)"
-LOAD="$(ab::os::load_average)"
-
-ab::log::info "Free disk: $(ab::format::bytes "${FREE_DISK}")"
-ab::log::info "Free memory: $(ab::format::bytes "${FREE_MEM}")"
-ab::log::info "Load average: ${LOAD}"
-
-# Warnings
-[[ "${FREE_DISK}" -lt 1073741824 ]] && \
-  ab::log::warn "LOW DISK: less than 1GB free"
-
-ab::log::success "Health check complete"
-```
+| Function | Kind | Returns |
+| --- | --- | --- |
+| `ab::sys::os` | printer (cached) | OS id: linux/macos/windows/freebsd/unknown |
+| `ab::sys::os_family` | printer | unix / windows / unknown |
+| `ab::sys::os_version` | printer | human OS version |
+| `ab::sys::arch` | printer | machine architecture |
+| `ab::sys::hostname` | printer | hostname or `unknown` |
+| `ab::sys::kernel` | printer | kernel release |
+| `ab::sys::cpu_count` | printer (cached) | core count |
+| `ab::sys::cpu_model` | printer | CPU model string |
+| `ab::sys::memory_total` | printer | total RAM in bytes |
+| `ab::sys::memory_free` | printer | available RAM in bytes |
+| `ab::sys::memory_used_pct` | printer | used % (1 decimal) |
+| `ab::sys::disk_total` | printer | total bytes for path |
+| `ab::sys::disk_free` | printer | free bytes for path |
+| `ab::sys::disk_used_pct` | printer | used % (integer) |
+| `ab::sys::uptime` | printer | `Nd Nh Nm` |
+| `ab::sys::load_avg` | printer | 3 load averages |
+| `ab::sys::whoami` | printer | current user |
+| `ab::sys::is_root` | predicate | rc 0/1 |
+| `ab::sys::temp_dir` | printer | `$TMPDIR` or `/tmp` |
+| `ab::sys::is_container` | predicate | rc 0/1 |
+| `ab::sys::is_mac` | predicate | rc 0/1 |
+| `ab::sys::is_linux` | predicate | rc 0/1 |
+| `ab::sys::is_wsl` | predicate | rc 0/1 |
+| `ab::sys::shell_type` | printer | `bash` / `zsh` |
+| `ab::sys::shell_version` | printer | shell version |
+| `ab::sys::env_var` | printer | value or default |
+| `ab::sys::path_contains` | predicate | rc 0/1 |
+| `ab::sys::service_status` | printer + rc | active state |
+| `ab::sys::service_start` | action | forwards to manager |
+| `ab::sys::service_stop` | action | forwards to manager |
+| `ab::sys::reboot` | action (destructive) | reboots |
+| `ab::sys::shutdown` | action (destructive) | powers off |
 
 ---
 
-## See Also
+## Related modules
 
-- [os module](os.md) — OS detection and distribution info
-- [proc module](proc.md) — process inspection
-- [log module](../index.md#log) — output and logging
+- [`os`](os.md) — extended platform facts: distro, package manager, CI, init system.
+- [`proc`](proc.md) — real process tools (lookup, signals, pidfiles).
+- [`task`](task.md) — background jobs with state and stdout capture.
+- [`validate`](validate.md) — typed input validation with `assert`.
+- [`fmt`](fmt.md) — human formatting (`ab::fmt::bytes`, `ab::fmt::duration`).

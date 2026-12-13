@@ -1,368 +1,352 @@
-# os — OS Detection & System Information
+# os — Extended OS & Platform Detection
 
-The `os` module provides cross-platform operating system detection, distribution identification, hardware information, and environment queries.
+**العربية | [Arabic](os.ar.md)**
+
+The `os` module provides rich platform facts that go beyond the basics of
+[`sys`](sys.md): distro name and ID, codename, package-manager detection and
+wrappers, init/service-manager detection, CI-server detection, container
+type (Docker vs Podman), and environment identity (user, home, terminal).
+Results are cached in memory after the first call.
 
 ```bash
 ab::import os
 ```
 
+> **Accuracy note (2026-12-14, AstraBash 2.3.9).** This page documents the
+> **real** `os` API — all **39** exported functions. Every example below was
+> executed before publication and its output captured verbatim (values vary
+> per machine; the shape does not). This page previously documented a
+> fictional API (`ab::os::env_get`, `ab::os::env_require`, `ab::os::fqdn`,
+> `ab::os::disk_free`, `ab::os::load_average`, `ab::os::uptime_seconds`,
+> `ab::os::gid`, `ab::os::uid`, …) that does not exist — disk facts live in
+> [`sys`](sys.md), process/user ids in [`proc`](proc.md). See the
+> [accuracy audit](../accuracy-audit.md).
+
+> **How to read this page.** Printers → capture with `x="$(...)"`.
+> Predicates → 0 (true) / 1 (false), never print. Wrappers
+> (`pkg_install`, `pkg_update`) actually change the system and need root.
+
 ---
 
-## OS Detection
+## OS name, version, family
 
 ### `ab::os::name`
 
-Print the OS name: `linux`, `macos`, `windows` (WSL), `freebsd`, `unknown`.
+Print the distribution/OS name (from `/etc/os-release` `NAME`, or `macOS`,
+or `/etc/redhat-release`, or `uname -s`). *Cached.*
 
 ```bash
-OS="$(ab::os::name)"
-case "${OS}" in
-  linux)   ab::log::info "Running on Linux" ;;
-  macos)   ab::log::info "Running on macOS" ;;
-  windows) ab::log::info "Running on Windows (WSL)" ;;
-esac
+echo "$(ab::os::name)"   # → Debian GNU/Linux
 ```
 
-### `ab::os::is_linux`
+### `ab::os::version`
 
-Exit 0 if running on Linux.
+Print the OS version (`VERSION_ID` on Linux, `sw_vers -productVersion` on
+macOS, `uname -r` otherwise). *Cached.*
 
 ```bash
-ab::os::is_linux && echo "Linux confirmed"
+echo "$(ab::os::version)"   # → 13
 ```
 
-### `ab::os::is_macos`
+### `ab::os::codename`
 
-Exit 0 if running on macOS.
+Print the distro codename (`VERSION_CODENAME`), empty when not defined. *Cached.*
 
-### `ab::os::is_windows`
+```bash
+echo "$(ab::os::codename)"   # → trixie
+```
 
-Exit 0 if running on Windows (WSL/Cygwin/MINGW).
+### `ab::os::family`
 
-### `ab::os::is_bsd`
+Print the OS family: `linux` | `darwin` | `windows` | `unknown`. *Cached.*
 
-Exit 0 if running on FreeBSD/OpenBSD/NetBSD.
+```bash
+echo "$(ab::os::family)"   # → linux
+```
+
+### `ab::os::arch`
+
+Print the machine architecture. *Cached.*
+
+```bash
+echo "$(ab::os::arch)"   # → x86_64
+```
+
+### `ab::os::kernel_version`
+
+Print the kernel release (`uname -r`).
+
+```bash
+echo "$(ab::os::kernel_version)"   # → 5.10.134-013.15.kangaroo.al8.x86_64
+```
 
 ---
 
-## Linux Distribution
+## Platform predicates
+
+### `ab::os::is_linux` / `ab::os::is_macos` / `ab::os::is_windows` / `ab::os::is_wsl`
+
+Branch on the platform (`is_windows` matches Cygwin/MinGW/MSYS `uname -s`).
+
+```bash
+ab::os::is_linux   && echo "linux=yes"   # → linux=yes
+ab::os::is_macos   && echo "mac=yes" || echo "mac=no"    # → mac=no
+ab::os::is_windows && echo "win=yes" || echo "win=no"    # → win=no
+ab::os::is_wsl     && echo "wsl=yes" || echo "wsl=no"    # → wsl=no
+```
+
+### `ab::os::is_container` / `ab::os::is_docker` / `ab::os::is_podman`
+
+Detect containerization (files + `/proc/1/cgroup` inspection).
+
+```bash
+ab::os::is_container && echo "container=yes"  # → container=yes
+ab::os::is_docker    && echo "docker=yes"     # → docker=yes
+ab::os::is_podman    && echo "podman=yes" || echo "podman=no"  # → podman=no
+```
+
+### `ab::os::is_ci`
+
+Predicate: true on any CI server (`CI`, `CONTINUOUS_INTEGRATION`, `BUILD_ID`).
+
+```bash
+ab::os::is_ci && echo "ci=yes" || echo "ci=no"   # → ci=no
+```
+
+---
+
+## CI detection
+
+### `ab::os::ci_name`
+
+Print the CI server name: `GitHub Actions` | `GitLab CI` | `Travis CI` |
+`CircleCI` | `Jenkins` | `Bitbucket` | `Drone CI` | `Buildkite` |
+`CI (unknown)` | `none`.
+
+```bash
+echo "$(ab::os::ci_name)"   # → none   (on a laptop/terminal)
+# inside GitHub Actions the same call prints: GitHub Actions
+```
+
+---
+
+## Distro details
 
 ### `ab::os::distro`
 
-Print the Linux distribution ID: `ubuntu`, `debian`, `fedora`, `centos`, `rhel`, `arch`, `alpine`, `nixos`, etc.
+Print the distro name (same source as `name`, with fallbacks for
+Debian/Fedora/RHEL/Arch release files). *Cached.*
 
 ```bash
-DISTRO="$(ab::os::distro)"
-ab::log::info "Distribution: ${DISTRO}"
+echo "$(ab::os::distro)"   # → Debian GNU/Linux
+```
+
+### `ab::os::distro_id`
+
+Print the lowercase distro id (`ID` from `/etc/os-release`). *Cached.*
+
+```bash
+echo "$(ab::os::distro_id)"   # → debian
 ```
 
 ### `ab::os::distro_version`
 
-Print the distribution version string.
+Alias of [`ab::os::version`](#abosversion).
 
-```bash
-ab::os::distro_version   # e.g. "22.04" on Ubuntu
-```
+---
 
-### `ab::os::distro_codename`
-
-Print the distribution codename.
-
-```bash
-ab::os::distro_codename   # e.g. "jammy" on Ubuntu 22.04
-```
-
-### `ab::os::is_distro NAME`
-
-Exit 0 if the current distribution matches.
-
-```bash
-ab::os::is_distro ubuntu && apt-get install -y curl
-ab::os::is_distro alpine && apk add curl
-```
+## Package manager
 
 ### `ab::os::package_manager`
 
-Print the package manager: `apt`, `dnf`, `yum`, `pacman`, `apk`, `brew`, `nix`.
+Print the detected package manager: `apt` | `dnf` | `yum` | `pacman` |
+`zypper` | `apk` | `brew` | `macports` | `choco` | `none`. *Cached.*
 
 ```bash
-PM="$(ab::os::package_manager)"
-case "${PM}" in
-  apt)    apt-get install -y "${PKG}" ;;
-  dnf)    dnf install -y "${PKG}" ;;
-  pacman) pacman -S --noconfirm "${PKG}" ;;
-  apk)    apk add "${PKG}" ;;
-  brew)   brew install "${PKG}" ;;
-esac
+echo "$(ab::os::package_manager)"   # → apt
+```
+
+### `ab::os::pkg_installed PACKAGE`
+
+Predicate: is the package installed (uses the native query:
+`dpkg -l`, `rpm -q`, `pacman -Qi`, `brew list`, `apk info -e`, falling back
+to `command -v`).
+
+```bash
+ab::os::pkg_installed bash && echo "yes" || echo "no"                    # → yes
+ab::os::pkg_installed does-not-exist-xyz && echo "yes" || echo "no"      # → no
+```
+
+### `ab::os::pkg_install PACKAGE`
+
+Install a package via the detected manager (uses `sudo` for system
+managers, plain `brew` on macOS). Prints an error and returns 1 when no
+supported manager exists.
+
+```bash
+ab::os::pkg_install jq   # requires root; not run during verification
+```
+
+### `ab::os::pkg_update`
+
+Refresh the package index (`apt-get update`, `dnf update -y`, …).
+
+```bash
+ab::os::pkg_update   # requires root; not run during verification
+```
+
+### `ab::os::pkg_search QUERY`
+
+Search packages by name (native search of the detected manager); returns 1
+for unsupported managers.
+
+```bash
+ab::os::pkg_search nginx   # hits the network; not run during verification
 ```
 
 ---
 
-## Hardware Information
+## Init system / service manager
 
-### `ab::os::arch`
+### `ab::os::init_system`
 
-Print CPU architecture: `x86_64`, `aarch64`, `arm`, `i386`, etc.
-
-```bash
-ARCH="$(ab::os::arch)"
-ab::log::info "Architecture: ${ARCH}"
-```
-
-### `ab::os::cpu_count`
-
-Print the number of logical CPU cores.
+Print the init system: `systemd` | `sysvinit` | `launchd` | `openrc` |
+`runit` | `unknown`. *Cached.*
 
 ```bash
-CORES="$(ab::os::cpu_count)"
-ab::task::set_max_jobs "${CORES}"
+echo "$(ab::os::init_system)"   # → systemd
 ```
 
-### `ab::os::cpu_model`
+### `ab::os::service_manager`
 
-Print the CPU model name.
-
-```bash
-ab::os::cpu_model   # e.g. "Intel(R) Core(TM) i7-12700K"
-```
-
-### `ab::os::total_memory`
-
-Print total RAM in bytes.
-
-```bash
-TOTAL="$(ab::os::total_memory)"
-ab::log::info "Total RAM: $(ab::format::bytes "${TOTAL}")"
-```
-
-### `ab::os::free_memory`
-
-Print free RAM in bytes.
-
-```bash
-FREE="$(ab::os::free_memory)"
-ab::log::info "Free RAM: $(ab::format::bytes "${FREE}")"
-```
-
-### `ab::os::disk_total PATH`
-
-Print total disk space in bytes for the filesystem containing PATH.
-
-```bash
-TOTAL="$(ab::os::disk_total /var)"
-```
-
-### `ab::os::disk_free PATH`
-
-Print free disk space in bytes.
-
-```bash
-FREE="$(ab::os::disk_free /var)"
-if [[ "${FREE}" -lt 1073741824 ]]; then   # < 1GB
-  ab::log::error "Low disk space: $(ab::format::bytes "${FREE}")"
-fi
-```
-
-### `ab::os::disk_used PATH`
-
-Print used disk space in bytes.
+Alias of [`ab::os::init_system`](#abosinit_system).
 
 ---
 
-## Kernel & System
+## System resources
 
-### `ab::os::kernel_version`
+### `ab::os::total_memory` / `ab::os::free_memory`
 
-Print the kernel version string.
+Print total / available RAM in **bytes** (Linux `/proc/meminfo`; macOS
+`hw.memsize` / `vm_stat`).
 
 ```bash
-ab::os::kernel_version   # e.g. "6.1.0-21-amd64"
+echo "$(ab::os::total_memory)"   # → 4237889536
+echo "$(ab::os::free_memory)"    # → 3736625152
 ```
 
-### `ab::os::hostname`
+### `ab::os::cpu_cores` / `ab::os::cpu_model`
 
-Print the system hostname.
+Print core count (`nproc` or `/proc/cpuinfo`) and CPU model string.
 
 ```bash
-HOST="$(ab::os::hostname)"
+echo "$(ab::os::cpu_cores)"   # → 2
+echo "$(ab::os::cpu_model)"   # → Intel(R) Xeon(R) Processor
 ```
 
-### `ab::os::fqdn`
+### `ab::os::disk_info [PATH]`
 
-Print the fully-qualified domain name.
-
-### `ab::os::uptime_seconds`
-
-Print system uptime in seconds.
+Print the raw `df -h` line for PATH (default `/`) — one line, tab-separated:
+filesystem, size, used, available, use%, mount point.
 
 ```bash
-UPTIME="$(ab::os::uptime_seconds)"
-ab::log::info "Uptime: $(ab::format::duration_s "${UPTIME}")"
+echo "$(ab::os::disk_info /)"
+# → c-6b1eeb30-1463cd94-31b6394fffcf-rootfs  9.9G  1.4G  8.0G  15% /
 ```
 
-### `ab::os::boot_time`
+> For parsed numbers (bytes, percentages) prefer
+> [`ab::sys::disk_total`](sys.md#abassysdisk_total-path),
+> [`ab::sys::disk_free`](sys.md#abassysdisk_free-path) and
+> [`ab::sys::disk_used_pct`](sys.md#abassysdisk_used_pct-path).
 
-Print system boot time as Unix timestamp.
+---
 
-### `ab::os::load_average`
+## Tool availability
 
-Print 1/5/15-minute load averages (space-separated).
+### `ab::os::has_systemd` / `ab::os::has_brew` / `ab::os::has_snap` / `ab::os::has_flatpak`
+
+Predicates: is the given tooling available?
 
 ```bash
-read -r LOAD1 LOAD5 LOAD15 <<< "$(ab::os::load_average)"
-ab::log::info "Load: ${LOAD1} ${LOAD5} ${LOAD15}"
+ab::os::has_systemd && echo "sd=yes" || echo "sd=no"    # → sd=yes
+ab::os::has_brew    && echo "brew=yes" || echo "brew=no" # → brew=no
 ```
 
 ---
 
-## User & Environment
+## Environment identity
 
-### `ab::os::username`
+### `ab::os::env_type`
 
-Print the current username.
+Classify the runtime environment (first match wins): `docker` | `podman` |
+`wsl` | `container` | `ci` | `macos` | `linux` | `unknown`.
 
 ```bash
-USER="$(ab::os::username)"
+echo "$(ab::os::env_type)"   # → docker
 ```
 
-### `ab::os::user_home`
+### `ab::os::user` / `ab::os::home` / `ab::os::shell` / `ab::os::terminal`
 
-Print the current user's home directory.
-
-```bash
-HOME_DIR="$(ab::os::user_home)"
-```
-
-### `ab::os::is_root`
-
-Exit 0 if running as root (UID 0).
+Identity of the current session.
 
 ```bash
-ab::os::is_root || ab::log::fatal "This script must run as root"
-```
-
-### `ab::os::uid`
-
-Print the current user's UID.
-
-### `ab::os::gid`
-
-Print the current user's GID.
-
-### `ab::os::shell`
-
-Print the current shell: `bash`, `zsh`, `sh`, etc.
-
-```bash
-ab::log::info "Shell: $(ab::os::shell) v$(ab::os::shell_version)"
-```
-
-### `ab::os::shell_version`
-
-Print the shell version string.
-
----
-
-## Container & Virtualization
-
-### `ab::os::is_container`
-
-Exit 0 if running inside a container (Docker, LXC, etc.).
-
-```bash
-if ab::os::is_container; then
-  ab::log::info "Running inside container"
-else
-  ab::log::info "Running on bare metal / VM"
-fi
-```
-
-### `ab::os::is_docker`
-
-Exit 0 if running inside a Docker container.
-
-### `ab::os::is_vm`
-
-Exit 0 if running inside a virtual machine.
-
-### `ab::os::container_runtime`
-
-Print the container runtime: `docker`, `podman`, `lxc`, `none`.
-
----
-
-## Environment Variables
-
-### `ab::os::env_get NAME [DEFAULT]`
-
-Get an environment variable with optional default.
-
-```bash
-PORT="$(ab::os::env_get PORT 8080)"
-DB_URL="$(ab::os::env_get DATABASE_URL)"
-```
-
-### `ab::os::env_require NAME [MESSAGE]`
-
-Get a required environment variable — fatal error if not set.
-
-```bash
-API_KEY="$(ab::os::env_require API_KEY "Set API_KEY in your environment")"
-```
-
-### `ab::os::env_set NAME VALUE`
-
-Set an environment variable (exported to child processes).
-
-```bash
-ab::os::env_set APP_MODE production
+echo "$(ab::os::user)"       # → z
+echo "$(ab::os::home)"       # → /home/z
+echo "$(ab::os::shell)"      # → /bin/bash
+echo "$(ab::os::terminal)"   # → dumb   ($TERM_PROGRAM, fallback $TERM)
 ```
 
 ---
 
-## Production Example: Cross-Platform Setup Script
+## Function inventory (all 39 exports)
 
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-source astrabash.sh
-ab::import os log
-
-ab::log::section "System Detection"
-ab::log::info "OS: $(ab::os::name)"
-ab::log::info "Distro: $(ab::os::distro) $(ab::os::distro_version)"
-ab::log::info "Arch: $(ab::os::arch)"
-ab::log::info "CPUs: $(ab::os::cpu_count)"
-ab::log::info "RAM: $(ab::format::bytes "$(ab::os::total_memory)")"
-ab::log::info "Free disk (/): $(ab::format::bytes "$(ab::os::disk_free /)")"
-
-ab::os::is_root || ab::log::fatal "Run as root"
-
-ab::log::section "Installing Dependencies"
-PM="$(ab::os::package_manager)"
-case "${PM}" in
-  apt)
-    apt-get update -q
-    apt-get install -y -q curl git jq
-    ;;
-  dnf)
-    dnf install -y curl git jq
-    ;;
-  brew)
-    brew install curl git jq
-    ;;
-  *)
-    ab::log::fatal "Unsupported package manager: ${PM}"
-    ;;
-esac
-
-ab::log::success "Setup complete on $(ab::os::hostname)"
-```
+| Function | Kind | Returns |
+| --- | --- | --- |
+| `ab::os::name` | printer (cached) | distro/OS name |
+| `ab::os::version` | printer (cached) | OS version |
+| `ab::os::codename` | printer (cached) | distro codename |
+| `ab::os::family` | printer (cached) | linux/darwin/windows |
+| `ab::os::arch` | printer (cached) | architecture |
+| `ab::os::kernel_version` | printer | kernel release |
+| `ab::os::is_linux` | predicate | rc 0/1 |
+| `ab::os::is_macos` | predicate | rc 0/1 |
+| `ab::os::is_windows` | predicate | rc 0/1 |
+| `ab::os::is_wsl` | predicate | rc 0/1 |
+| `ab::os::is_container` | predicate | rc 0/1 |
+| `ab::os::is_docker` | predicate | rc 0/1 |
+| `ab::os::is_podman` | predicate | rc 0/1 |
+| `ab::os::is_ci` | predicate | rc 0/1 |
+| `ab::os::ci_name` | printer | CI server name or `none` |
+| `ab::os::distro` | printer (cached) | distro name |
+| `ab::os::distro_id` | printer (cached) | lowercase distro id |
+| `ab::os::distro_version` | printer | alias of `version` |
+| `ab::os::package_manager` | printer (cached) | apt/dnf/…/none |
+| `ab::os::pkg_installed` | predicate | rc 0/1 |
+| `ab::os::pkg_install` | action (root) | installs package |
+| `ab::os::pkg_update` | action (root) | refreshes index |
+| `ab::os::pkg_search` | action | native search |
+| `ab::os::init_system` | printer (cached) | systemd/…/unknown |
+| `ab::os::service_manager` | printer | alias of `init_system` |
+| `ab::os::total_memory` | printer | bytes |
+| `ab::os::free_memory` | printer | bytes |
+| `ab::os::cpu_cores` | printer | core count |
+| `ab::os::cpu_model` | printer | CPU model |
+| `ab::os::disk_info` | printer | raw `df -h` line |
+| `ab::os::has_systemd` | predicate | rc 0/1 |
+| `ab::os::has_brew` | predicate | rc 0/1 |
+| `ab::os::has_snap` | predicate | rc 0/1 |
+| `ab::os::has_flatpak` | predicate | rc 0/1 |
+| `ab::os::env_type` | printer | docker/podman/wsl/… |
+| `ab::os::user` | printer | username |
+| `ab::os::home` | printer | `$HOME` |
+| `ab::os::shell` | printer | `$SHELL` |
+| `ab::os::terminal` | printer | terminal id |
 
 ---
 
-## See Also
+## Related modules
 
-- [sys module](sys.md) — deeper process and resource management
-- [proc module](proc.md) — process inspection and control
-- [env module](env.md) — `.env` file management
+- [`sys`](sys.md) — basic OS/CPU/memory/disk facts and numeric disk values.
+- [`proc`](proc.md) — process lookup, signals, pidfiles.
+- [`validate`](validate.md) — validate user input before acting on it.
+- [`env`](env.md) — typed environment-variable access (`get_int`, `get_bool`, …).

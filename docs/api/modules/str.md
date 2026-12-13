@@ -1,10 +1,34 @@
-# str — String Utilities
+# str — String Processing
 
-The `str` module provides comprehensive string manipulation: trimming, case conversion, splitting, joining, searching, replacing, padding, and more.
+**العربية | [Arabic](str.ar.md)**
+
+The `str` module is pure-bash string work: trimming, case conversion,
+measurement, search, replacement, padding, split/join, a tiny `{{VAR}}`
+template engine, and ANSI stripping. Everything runs on parameter expansion
+and builtins — zero subprocesses in the hot paths, so it is safe to call
+inside loops.
 
 ```bash
 ab::import str
 ```
+
+> **Accuracy note (2026-12-14, AstraBash 2.3.9).** This page documents the
+> **real** `str` API — all **32** exported functions, every example executed
+> before publication. This page previously documented a fictional API
+> (`ab::str::length`, `ab::str::capitalize`, `ab::str::char_at`,
+> `ab::str::collapse`, `ab::str::html_escape`, `ab::str::lines`,
+> `ab::str::remove`, `ab::str::split_into`, `ab::str::trim_left`,
+> `ab::str::trim_right`, `ab::str::url_encode`, `ab::str::url_decode`,
+> `ab::str::sprintf`, …) that does not exist — the real names are `len`,
+> `title`, `substr`, `normalize_ws`, `split`, `trim`/`ltrim`/`rtrim`, and
+> URL encoding lives in [`url`](url.md)/[`http`](http.md). See the
+> [accuracy audit](../accuracy-audit.md).
+
+> **How to read this page.** Every printer writes to stdout — capture with
+> `x="$(ab::str::lower "$s")"`. The argument is **positional**, not stdin:
+> pass the string as `"$1"`-style argument, quoted. `split` is the one
+> function that mutates: it fills an array variable *by name* in the
+> current shell.
 
 ---
 
@@ -12,373 +36,319 @@ ab::import str
 
 ### `ab::str::trim STRING`
 
-Remove leading and trailing whitespace.
+Strip leading and trailing whitespace (spaces, tabs). Single pass, zero
+subprocesses.
 
 ```bash
-ab::str::trim "  hello world  "   # → "hello world"
-ab::str::trim $'\t  spaced\t'     # → "spaced"
-ab::str::trim ""                  # → ""  (safe on empty)
+s="$(ab::str::trim '   hello world   ')"
+echo "s=$s"   # → s=hello world
 ```
 
-### `ab::str::trim_left STRING`
+### `ab::str::ltrim STRING` / `ab::str::rtrim STRING`
 
-Remove only leading whitespace.
-
-### `ab::str::trim_right STRING`
-
-Remove only trailing whitespace.
-
-### `ab::str::collapse STRING`
-
-Replace all runs of whitespace with a single space (then trim).
+Strip only the left / only the right side.
 
 ```bash
-ab::str::collapse "hello   world   foo"  # → "hello world foo"
+echo "$(ab::str::ltrim '   hello   ')"   # → hello   (trailing spaces kept)
+echo "$(ab::str::rtrim '   hello   ')"   # →    hello (leading spaces kept)
+```
+
+### `ab::str::normalize_ws STRING`
+
+Trim, then collapse every run of internal spaces to a single space.
+
+```bash
+echo "$(ab::str::normalize_ws '  too   many    spaces  ')"   # → too many spaces
 ```
 
 ---
 
-## Case
+## Case conversion
 
-### `ab::str::upper STRING`
+### `ab::str::upper STRING` / `ab::str::lower STRING`
 
-Convert to UPPERCASE.
-
-```bash
-ab::str::upper "hello World"   # → "HELLO WORLD"
-```
-
-### `ab::str::lower STRING`
-
-Convert to lowercase.
+Uppercase / lowercase (bash `${var^^}` / `${var,,}`, zsh equivalents).
 
 ```bash
-ab::str::lower "Hello WORLD"   # → "hello world"
+echo "$(ab::str::upper 'hello World')"   # → HELLO WORLD
+echo "$(ab::str::lower 'Hello WORLD')"   # → hello world
 ```
 
 ### `ab::str::title STRING`
 
-Capitalize the first letter of each word.
+Capitalize the first letter of every word.
 
 ```bash
-ab::str::title "hello world"   # → "Hello World"
+echo "$(ab::str::title 'hello world bash')"   # → Hello World Bash
 ```
 
-### `ab::str::capitalize STRING`
+---
 
-Capitalize only the first character.
+## Measurement
+
+### `ab::str::len STRING`
+
+Print the character count.
 
 ```bash
-ab::str::capitalize "hello world"   # → "Hello world"
+echo "$(ab::str::len 'hello')"   # → 5
+```
+
+### `ab::str::count STRING NEEDLE`
+
+Print how many times NEEDLE occurs (non-overlapping).
+
+```bash
+echo "$(ab::str::count 'a-b-c-a-b' 'b')"    # → 2
+echo "$(ab::str::count 'aaaa' 'aa')"        # → 2 (non-overlapping)
 ```
 
 ---
 
 ## Search
 
-### `ab::str::contains STRING SUBSTRING`
+### `ab::str::contains STRING NEEDLE`
 
-Exit 0 if STRING contains SUBSTRING.
+Predicate: does STRING contain NEEDLE anywhere?
 
 ```bash
-ab::str::contains "hello world" "world" && echo "yes"
-ab::str::contains "hello world" "xyz"   || echo "not found"
+ab::str::contains 'hello world' 'wor' && echo yes || echo no   # → yes
 ```
 
-### `ab::str::starts_with STRING PREFIX`
-
-Exit 0 if STRING starts with PREFIX.
+### `ab::str::starts_with STRING PREFIX` / `ab::str::ends_with STRING SUFFIX`
 
 ```bash
-ab::str::starts_with "hello" "hel"   # → 0 (true)
-ab::str::starts_with "hello" "llo"   # → 1 (false)
+ab::str::starts_with 'hello world' 'hell' && echo yes || echo no   # → yes
+ab::str::ends_with   'hello world' 'rld'  && echo yes || echo no   # → yes
 ```
 
-### `ab::str::ends_with STRING SUFFIX`
+### `ab::str::index_of STRING NEEDLE`
 
-Exit 0 if STRING ends with SUFFIX.
-
-```bash
-ab::str::ends_with "hello.sh" ".sh"   # → 0 (true)
-```
-
-### `ab::str::index_of STRING SUBSTRING`
-
-Print the 0-based index of first occurrence, or -1 if not found.
+Print the 0-based index of the first occurrence, or `-1` when missing.
 
 ```bash
-ab::str::index_of "hello world" "world"  # → 6
-ab::str::index_of "hello world" "xyz"    # → -1
-```
-
-### `ab::str::count STRING SUBSTRING`
-
-Count non-overlapping occurrences.
-
-```bash
-ab::str::count "aababab" "ab"  # → 3
-```
-
-### `ab::str::matches STRING PATTERN`
-
-Exit 0 if STRING matches the glob PATTERN.
-
-```bash
-ab::str::matches "file.txt" "*.txt"   # → 0 (true)
-ab::str::matches "file.sh"  "*.txt"   # → 1 (false)
+echo "$(ab::str::index_of 'hello world' 'world')"   # → 6
+echo "$(ab::str::index_of 'hello world' 'xyz')"     # → -1
 ```
 
 ---
 
-## Manipulation
+## Transformation
 
-### `ab::str::replace STRING OLD NEW`
+### `ab::str::replace STRING FROM TO`
 
-Replace the first occurrence of OLD with NEW.
+Replace the **first** occurrence of FROM.
 
 ```bash
-ab::str::replace "hello world" "world" "bash"  # → "hello bash"
+echo "$(ab::str::replace 'a-b-c' '-' '+')"   # → a+b-c
 ```
 
-### `ab::str::replace_all STRING OLD NEW`
+### `ab::str::replace_all STRING FROM TO`
 
-Replace all occurrences.
-
-```bash
-ab::str::replace_all "a-b-c-d" "-" "_"  # → "a_b_c_d"
-```
-
-### `ab::str::remove STRING SUBSTRING`
-
-Remove all occurrences of SUBSTRING.
+Replace **every** occurrence of FROM.
 
 ```bash
-ab::str::remove "hello world" "l"  # → "heo word"
+echo "$(ab::str::replace_all 'a-b-c-d' '-' '+')"   # → a+b+c+d
 ```
 
 ### `ab::str::reverse STRING`
 
-Reverse a string character by character.
+Reverse the characters.
 
 ```bash
-ab::str::reverse "hello"  # → "olleh"
-```
-
-### `ab::str::repeat STRING N`
-
-Repeat STRING N times.
-
-```bash
-ab::str::repeat "ab" 3   # → "ababab"
-ab::str::repeat "-" 40   # → "----------------------------------------"
-```
-
----
-
-## Splitting and Joining
-
-### `ab::str::split STRING DELIMITER`
-
-Split STRING by DELIMITER. Prints each part on its own line.
-
-```bash
-ab::str::split "a,b,c,d" ","
-# → a
-# → b
-# → c
-# → d
-
-# Capture into array
-mapfile -t PARTS < <(ab::str::split "a:b:c" ":")
-```
-
-### `ab::str::split_into STRING DELIMITER ARRAY_VAR`
-
-Split into a named array variable.
-
-```bash
-ab::str::split_into "one:two:three" ":" PARTS
-printf '%s\n' "${PARTS[@]}"
-```
-
-### `ab::str::join DELIMITER ITEMS...`
-
-Join ITEMS with DELIMITER.
-
-```bash
-ab::str::join ", " "alice" "bob" "carol"   # → "alice, bob, carol"
-ab::str::join "/" "usr" "local" "bin"      # → "usr/local/bin"
-```
-
-### `ab::str::lines STRING`
-
-Print each line of a multi-line string, line by line.
-
-```bash
-ab::str::lines "$(cat /etc/os-release)" | grep "^NAME"
-```
-
----
-
-## Padding and Alignment
-
-### `ab::str::pad_right STRING LENGTH [CHAR]`
-
-Right-pad STRING to LENGTH. Default fill character: space.
-
-```bash
-ab::str::pad_right "hi" 8        # → "hi      "
-ab::str::pad_right "hi" 8 "*"    # → "hi******"
-```
-
-### `ab::str::pad_left STRING LENGTH [CHAR]`
-
-Left-pad STRING to LENGTH.
-
-```bash
-ab::str::pad_left "42" 6 "0"   # → "000042"
-```
-
-### `ab::str::pad_center STRING LENGTH [CHAR]`
-
-Center STRING within LENGTH.
-
-```bash
-ab::str::pad_center "hello" 11  # → "   hello   "
-```
-
-### `ab::str::truncate STRING LENGTH [SUFFIX]`
-
-Truncate STRING to LENGTH, optionally adding SUFFIX.
-
-```bash
-ab::str::truncate "hello world" 8       # → "hello wo"
-ab::str::truncate "hello world" 8 "..."  # → "hello..."
-```
-
----
-
-## Properties
-
-### `ab::str::length STRING`
-
-Print the string length.
-
-```bash
-ab::str::length "hello"   # → 5
-ab::str::length ""        # → 0
-```
-
-### `ab::str::is_empty STRING`
-
-Exit 0 if STRING is empty or only whitespace.
-
-```bash
-ab::str::is_empty ""      # → 0 (empty)
-ab::str::is_empty "  "    # → 0 (whitespace only)
-ab::str::is_empty "a"     # → 1 (not empty)
-```
-
-### `ab::str::is_numeric STRING`
-
-Exit 0 if STRING is a valid integer or decimal number.
-
-```bash
-ab::str::is_numeric "42"      # → 0
-ab::str::is_numeric "3.14"    # → 0
-ab::str::is_numeric "12abc"   # → 1
-```
-
-### `ab::str::is_alpha STRING`
-
-Exit 0 if STRING contains only letters.
-
-### `ab::str::is_alnum STRING`
-
-Exit 0 if STRING contains only letters and digits.
-
----
-
-## Character Operations
-
-### `ab::str::char_at STRING INDEX`
-
-Get character at 0-based INDEX.
-
-```bash
-ab::str::char_at "hello" 0   # → h
-ab::str::char_at "hello" 4   # → o
+echo "$(ab::str::reverse 'abcdef')"   # → fedcba
 ```
 
 ### `ab::str::substr STRING START [LENGTH]`
 
-Extract substring starting at START (0-based), optionally limited to LENGTH.
+Substring from 0-based START; without LENGTH it runs to the end.
 
 ```bash
-ab::str::substr "hello world" 6      # → world
-ab::str::substr "hello world" 0 5    # → hello
+echo "$(ab::str::substr 'hello world' 6 5)"   # → world
+echo "$(ab::str::substr 'hello world' 6)"     # → world
+```
+
+### `ab::str::truncate STRING [MAX] [SUFFIX]`
+
+Cut STRING to MAX characters (default 80) appending SUFFIX (default `...`);
+strings already short enough pass through unchanged.
+
+```bash
+echo "$(ab::str::truncate 'a very long sentence about bash frameworks' 20)"  # → a very long sente...
+echo "$(ab::str::truncate 'short' 20)"                                       # → short
+```
+
+### `ab::str::slug STRING`
+
+URL/filename-friendly slug: lowercase, non-alphanumerics → hyphen, spaces →
+hyphen, trim edges. Note: runs of *both* a converted space and a converted
+symbol can leave a double hyphen (verified behavior — the collapse pass
+handles pairs, not triples):
+
+```bash
+echo "$(ab::str::slug 'Hello World Framework')"         # → hello-world-framework
+echo "$(ab::str::slug '  Postgres Backup & Restore  ')" # → postgres-backup--restore
+```
+
+Pair with [`ab::validate::is_slug`](validate.md#abvalidateis_slug-string)
+to check the result.
+
+### `ab::str::indent STRING [LEVEL] [CHARS]`
+
+Prefix every line with LEVEL copies of CHARS (default: two spaces).
+
+```bash
+printf '%s\n' "$(ab::str::indent 'line1
+line2' 2)"
+# →     line1
+#     line2
+```
+
+### `ab::str::dedent STRING`
+
+Remove the smallest common leading indentation from every line.
+
+### `ab::str::strip_ansi STRING`
+
+Remove all ANSI escape sequences (colors, cursor moves) — handy before
+logging decorated output to a file.
+
+```bash
+plain="$(ab::str::strip_ansi "$(printf '\033[31mred\033[0m')")"
+echo "plain=$plain"   # → plain=red
+```
+
+### `ab::str::repeat STRING COUNT`
+
+Repeat STRING COUNT times.
+
+```bash
+echo "$(ab::str::repeat 'ab' 3)"   # → ababab
 ```
 
 ---
 
-## Encoding
+## Padding
 
-### `ab::str::url_encode STRING`
+### `ab::str::pad_left STRING WIDTH [CHAR]` / `ab::str::pad_right STRING WIDTH [CHAR]` / `ab::str::pad_center STRING WIDTH [CHAR]`
 
-URL-percent-encode a string.
-
-```bash
-ab::str::url_encode "hello world & more"  # → hello%20world%20%26%20more
-```
-
-### `ab::str::url_decode STRING`
-
-Decode a URL-percent-encoded string.
-
-### `ab::str::html_escape STRING`
-
-Escape HTML special characters (`< > & " '`).
+Pad to WIDTH (default char: space). Strings already ≥ WIDTH pass through.
 
 ```bash
-ab::str::html_escape "<b>hello & world</b>"
-# → &lt;b&gt;hello &amp; world&lt;/b&gt;
+echo "$(ab::str::pad_left '7' 3 '0')"      # → 007
+echo "$(ab::str::pad_right 'ab' 5 '.')"    # → ab...
+echo "$(ab::str::pad_center 'hi' 6 '-')"   # → --hi--
 ```
 
 ---
 
-## Production Example: Slug Generator
+## Split and join
+
+### `ab::str::split INPUT DELIMITER RESULT_ARRAY_NAME`
+
+Split INPUT into the array named RESULT_ARRAY_NAME — **in place**, by name,
+in the current shell (nameref). Works for multi-char delimiters on zsh and
+single-char on bash.
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-source astrabash.sh
-ab::import str
+ab::str::split 'a,b,c' ',' parts
+echo "${parts[0]} ${parts[1]} ${parts[2]} (len=${#parts[@]})"   # → a b c (len=3)
+```
 
-make_slug() {
-  local title="$1"
-  local slug
+### `ab::str::join DELIMITER ITEM...`
 
-  # Lowercase → replace spaces with hyphens → remove special chars
-  slug="$(ab::str::lower "${title}")"
-  slug="$(ab::str::replace_all "${slug}" " " "-")"
-  # Remove everything except letters, digits, hyphens
-  slug="${slug//[^a-z0-9-]/}"
-  # Collapse multiple hyphens
-  slug="$(ab::str::replace_all "${slug}" "--" "-")"
-  slug="$(ab::str::trim "${slug}" "-")"  # trim leading/trailing hyphens
+Join items with DELIMITER.
 
-  printf '%s' "${slug}"
-}
-
-make_slug "Hello, World! This is AstraBash."   # → hello-world-this-is-astrabash
-make_slug "  Multiple   Spaces  "              # → multiple-spaces
-make_slug "Special!@#Characters$%^"            # → specialcharacters
+```bash
+echo "$(ab::str::join ', ' one two three)"   # → one, two, three
 ```
 
 ---
 
-## See Also
+## Checks and template
 
-- [template module](template.md) — string templates with `{{variable}}` substitution
-- [color module](color.md) — colored string formatting
-- [format module](../index.md#format) — padding, number formatting
+### `ab::str::is_empty STRING`
+
+Predicate: empty string.
+
+```bash
+ab::str::is_empty ''  && echo yes || echo no   # → yes
+ab::str::is_empty 'x' && echo yes || echo no   # → no
+```
+
+### `ab::str::is_numeric STRING`
+
+Predicate: optional sign, digits, optional decimal part.
+
+```bash
+ab::str::is_numeric '3.14' && echo yes || echo no   # → yes
+ab::str::is_numeric 'abc'  && echo yes || echo no   # → no
+```
+
+### `ab::str::is_alpha STRING`
+
+Predicate: letters only.
+
+```bash
+ab::str::is_alpha 'Hello' && echo yes || echo no   # → yes
+```
+
+### `ab::str::template TEMPLATE [KEY=VALUE...]`
+
+Expand `{{VAR}}` placeholders: explicit `KEY=VALUE` pairs first, then
+remaining placeholders from the environment. The KEY must be a valid
+identifier.
+
+```bash
+NAME="AstraBash"   # env value
+echo "$(ab::str::template 'Hello {{NAME}}, welcome to {{CITY}}!' CITY='Riyadh')"
+# → Hello AstraBash, welcome to Riyadh!
+```
+
+---
+
+## Function inventory (all 32 exports)
+
+| Function | Kind | Purpose |
+| --- | --- | --- |
+| `ab::str::trim` | printer | strip both ends |
+| `ab::str::ltrim` | printer | strip left |
+| `ab::str::rtrim` | printer | strip right |
+| `ab::str::normalize_ws` | printer | trim + collapse spaces |
+| `ab::str::upper` | printer | uppercase |
+| `ab::str::lower` | printer | lowercase |
+| `ab::str::title` | printer | capitalize words |
+| `ab::str::len` | printer | length |
+| `ab::str::count` | printer | occurrences |
+| `ab::str::contains` | predicate | substring test |
+| `ab::str::starts_with` | predicate | prefix test |
+| `ab::str::ends_with` | predicate | suffix test |
+| `ab::str::index_of` | printer | first index / -1 |
+| `ab::str::replace` | printer | first replace |
+| `ab::str::replace_all` | printer | global replace |
+| `ab::str::reverse` | printer | reverse |
+| `ab::str::substr` | printer | substring |
+| `ab::str::truncate` | printer | cut + suffix |
+| `ab::str::slug` | printer | slugify |
+| `ab::str::indent` | printer | prefix lines |
+| `ab::str::dedent` | printer | strip common indent |
+| `ab::str::strip_ansi` | printer | remove escapes |
+| `ab::str::repeat` | printer | repeat |
+| `ab::str::pad_left` | printer | left-pad |
+| `ab::str::pad_right` | printer | right-pad |
+| `ab::str::pad_center` | printer | center-pad |
+| `ab::str::split` | mutator (by name) | fill array |
+| `ab::str::join` | printer | join items |
+| `ab::str::is_empty` | predicate | empty test |
+| `ab::str::is_numeric` | predicate | numeric shape |
+| `ab::str::is_alpha` | predicate | letters only |
+| `ab::str::template` | printer | `{{VAR}}` expansion |
+
+---
+
+## Related modules
+
+- [`arr`](arr.md) — array operations once strings become arrays.
+- [`validate`](validate.md) — stronger format validation (email, URL, UUID, …).
+- [`fmt`](fmt.md) — visual formatting (tables, boxes, alignment).
+- [`url`](url.md) — percent-encoding and URL parsing.
