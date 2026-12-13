@@ -41,7 +41,7 @@ Validate JSON data against a schema. Returns 0 on success, non-zero with error m
 DATA='{"id": 42, "name": "Alice", "email": "alice@example.com", "role": "admin"}'
 
 if ab::schema::validate "user" "${DATA}"; then
-  ab::log::success "Valid user data"
+  ab::log::info "Valid user data"
 else
   ab::log::error "Validation failed"
 fi
@@ -146,7 +146,7 @@ if ! ab::schema::validate "deploy_params" "${PARAMS}"; then
   exit 1
 fi
 
-ab::log::success "Parameters valid — starting deployment"
+ab::log::info "Parameters valid — starting deployment"
 ```
 
 ---

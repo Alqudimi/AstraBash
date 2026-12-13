@@ -300,7 +300,7 @@ while IFS= read -r source_file; do
   ab::log::info "Built: ${rel}"
 done < <(ab::path::glob "${SOURCE_DIR}/**/*.sh")
 
-ab::log::success "Build complete → ${BUILD_DIR}"
+ab::log::info "Build complete → ${BUILD_DIR}"
 ```
 
 ---

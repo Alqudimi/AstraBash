@@ -293,7 +293,7 @@ SERVICES=(
   "queue:rabbitmq.internal:5672"
 )
 
-ab::log::section "Service Connectivity Check"
+ab::log::info "── Service Connectivity Check ──"
 
 HEALTHY=0
 UNHEALTHY=0

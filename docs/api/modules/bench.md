@@ -164,7 +164,7 @@ if (( $(echo "${MEAN} > ${BASELINE} * ${THRESHOLD}" | bc -l) )); then
   ab::log::error "REGRESSION: str::trim is ${MEAN}ms (baseline: ${BASELINE}ms)"
   exit 1
 else
-  ab::log::success "Performance OK: ${MEAN}ms (baseline: ${BASELINE}ms)"
+  ab::log::info "Performance OK: ${MEAN}ms (baseline: ${BASELINE}ms)"
 fi
 ```
 

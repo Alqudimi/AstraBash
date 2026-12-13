@@ -224,7 +224,7 @@ RESPONSE="$(ab::http::post "https://api.example.com/v1/users" "${PAYLOAD}" \
   "X-Signature: ${SIG}" \
   "Content-Type: application/json")"
 
-ab::log::success "Response: ${RESPONSE}"
+ab::log::info "Response: ${RESPONSE}"
 ```
 
 ---

@@ -61,7 +61,7 @@ send_alert() {
 create_session() {
   local user_id="$1"
   local token
-  token="$(ab::uuid::v4)"
+  token="$(ab::crypto::uuid)"
 
   # Store token → user_id for 1 hour
   ab::store::set "session:${token}" "${user_id}" 3600

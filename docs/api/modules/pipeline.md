@@ -176,7 +176,7 @@ ab::pipeline::add "log-processor" filter_errors
 ab::pipeline::add "log-processor" extract_message
 
 # Process today's logs
-ab::log::section "Error Analysis — $(ab::time::date)"
+ab::log::info "── Error Analysis — $(ab::time::date) ──"
 ERROR_COUNT=0
 
 while IFS= read -r error_msg; do

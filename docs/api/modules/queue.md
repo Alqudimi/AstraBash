@@ -171,7 +171,7 @@ ab::task::wait "${T2}"
 ab::task::wait "${T3}"
 
 ab::queue::clear "${QUEUE}"
-ab::log::success "All tasks processed"
+ab::log::info "All tasks processed"
 ```
 
 ---

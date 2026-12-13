@@ -351,7 +351,7 @@ start_service() {
   $START_CMD &
   PID=$!
   ab::proc::pidfile_write "/var/run/${SERVICE}.pid" "${PID}"
-  ab::log::success "${SERVICE} started (PID ${PID})"
+  ab::log::info "${SERVICE} started (PID ${PID})"
 }
 
 on_crash() {
@@ -365,7 +365,7 @@ on_crash() {
     exit 1
   fi
 
-  ab::sys::sleep 2
+  ab::time::sleep 2
   start_service
 }
 
@@ -382,7 +382,7 @@ while true; do
     ab::log::debug "${SERVICE}: CPU=${CPU}% MEM=${MEM}"
   fi
 
-  ab::sys::sleep 5
+  ab::time::sleep 5
 done
 ```
 

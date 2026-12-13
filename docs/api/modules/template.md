@@ -269,7 +269,7 @@ for domain in "${DOMAINS[@]}"; do
     "${NGINX_TMPL}" \
     "/etc/nginx/sites-enabled/${domain}.conf"
 
-  ab::log::success "Config written for ${domain}"
+  ab::log::info "Config written for ${domain}"
 done
 
 nginx -t && systemctl reload nginx

@@ -103,15 +103,15 @@ ab::log::info "Clipboard: $(ab::clipboard::backend)"
 ```bash
 # Copy IP address to clipboard
 hostname -I | tr -d ' ' | ab::clipboard::copy_stdin
-ab::log::success "IP address copied to clipboard"
+ab::log::info "IP address copied to clipboard"
 
 # Copy SSH public key
 ab::clipboard::copy_file ~/.ssh/id_rsa.pub
-ab::log::success "SSH public key copied to clipboard"
+ab::log::info "SSH public key copied to clipboard"
 
 # Copy last git commit hash
 ab::clipboard::copy "$(git rev-parse HEAD)"
-ab::log::success "Git SHA copied to clipboard"
+ab::log::info "Git SHA copied to clipboard"
 ```
 
 ### Clipboard in Scripts
@@ -120,7 +120,7 @@ ab::log::success "Git SHA copied to clipboard"
 # Generate and copy a password
 PASS="$(openssl rand -base64 16)"
 ab::clipboard::copy "${PASS}"
-ab::log::success "Password generated and copied (not shown)"
+ab::log::info "Password generated and copied (not shown)"
 
 # Or show and copy
 TOKEN="$(generate_api_token)"

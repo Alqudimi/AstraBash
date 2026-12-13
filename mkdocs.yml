@@ -126,6 +126,7 @@ extra:
 nav:
   - Home: index.md
   - For AI Models: for-ai-models.md
+  - API Accuracy Audit: api/accuracy-audit.md
   - Getting Started:
     - Quick Start: ../QUICKSTART.md
     - Installation: ../INSTALL.md
@@ -156,12 +157,13 @@ nav:
       - crypto: api/modules/crypto.md
       - uuid: api/modules/uuid.md
     - I/O:
-      - log: api/index.md
+      - log: api/modules/log.md
       - file: api/modules/file.md
       - path: api/modules/path.md
       - env: api/modules/env.md
       - dotenv: api/modules/dotenv.md
       - ini: api/modules/ini.md
+      - log_advanced: api/modules/log_advanced.md
     - System:
       - os: api/modules/os.md
       - sys: api/modules/sys.md
@@ -197,6 +199,13 @@ nav:
       - queue: api/modules/queue.md
       - watch: api/modules/watch.md
       - bench: api/modules/bench.md
+      - store_advanced: api/modules/store_advanced.md
+    - Arabic Reference (المرجع العربي):
+      - sys بالعربية: api/modules/sys.ar.md
+      - os بالعربية: api/modules/os.ar.md
+      - validate بالعربية: api/modules/validate.ar.md
+      - str بالعربية: api/modules/str.ar.md
+      - time بالعربية: api/modules/time.ar.md
   - Architecture:
     - Overview: architecture/overview.md
     - Boot Sequence: runtime/boot-sequence.md

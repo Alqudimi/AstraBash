@@ -413,7 +413,7 @@ set -euo pipefail
 source astrabash.sh
 ab::import math log os format
 
-TOTAL_CORES="$(ab::os::cpu_count)"
+TOTAL_CORES="$(ab::os::cpu_cores)"
 TOTAL_MEM="$(ab::os::total_memory)"
 
 # Allocate 75% of memory to the application

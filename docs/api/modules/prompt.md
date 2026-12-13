@@ -165,13 +165,13 @@ set -euo pipefail
 source astrabash.sh
 ab::import prompt log validate
 
-ab::log::section "AstraBash Setup Wizard"
+ab::log::info "── AstraBash Setup Wizard ──"
 echo ""
 
 # Collect settings
 DB_HOST="$(ab::prompt::ask "Database host:" "localhost")"
 
-is_valid_port() { ab::validate::integer "$1" && [[ "$1" -ge 1 && "$1" -le 65535 ]]; }
+is_valid_port() { ab::validate::is_integer "$1" && [[ "$1" -ge 1 && "$1" -le 65535 ]]; }
 DB_PORT="$(ab::prompt::ask_with_validation "Database port:" is_valid_port "5432")"
 
 is_valid_name() { [[ "${#1}" -ge 3 && "${#1}" -le 50 ]]; }
@@ -183,7 +183,7 @@ DB_PASS="$(ab::prompt::ask_secret_confirmed "Database password:")"
 DEPLOY_ENV="$(ab::prompt::select "Environment:" "development" "staging" "production")"
 
 echo ""
-ab::log::section "Configuration Summary"
+ab::log::info "── Configuration Summary ──"
 ab::log::info "Database: ${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}"
 ab::log::info "Environment: ${DEPLOY_ENV}"
 
@@ -199,7 +199,7 @@ DB_PASSWORD=${DB_PASS}
 APP_ENV=${DEPLOY_ENV}
 EOF
 
-ab::log::success "Configuration saved to .env.local"
+ab::log::info "Configuration saved to .env.local"
 ```
 
 ---

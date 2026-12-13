@@ -291,7 +291,7 @@ else
   cp -r "${SOURCE}" "${OUTPUT}/backup-$(date +%Y%m%d)"
 fi
 
-ab::log::success "Backup complete"
+ab::log::info "Backup complete"
 ```
 
 ---

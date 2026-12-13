@@ -343,7 +343,7 @@ ab::log::info "Bumping to: v${NEW_VERSION}"
 ab::git::tag "v${NEW_VERSION}" "Release v${NEW_VERSION}"
 ab::git::push origin --tags
 
-ab::log::success "Tagged and pushed v${NEW_VERSION}"
+ab::log::info "Tagged and pushed v${NEW_VERSION}"
 ```
 
 ---

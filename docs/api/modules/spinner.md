@@ -160,7 +160,7 @@ if ab::ansi::is_tty; then
 else
   ab::log::info "Processing..."
   do_work
-  ab::log::success "Done"
+  ab::log::info "Done"
 fi
 ```
 
@@ -192,7 +192,7 @@ run_step "Pushing to registry"   "docker push myapp:latest"
 run_step "Deploying to staging"  "kubectl apply -f k8s/staging/"
 run_step "Health check"          "curl -sf https://staging.example.com/health"
 
-ab::log::success "Deployment complete!"
+ab::log::info "Deployment complete!"
 ```
 
 ---

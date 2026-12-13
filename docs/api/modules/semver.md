@@ -244,7 +244,7 @@ fi
 
 ab::semver::gt "${NEW}" "${CURRENT}" || ab::log::fatal "New version must be greater"
 
-ab::log::success "Bumping ${TYPE}: ${CURRENT} → ${NEW}"
+ab::log::info "Bumping ${TYPE}: ${CURRENT} → ${NEW}"
 
 # Update version in astrabash.sh
 sed -i "s/AB_VERSION=\"${CURRENT}\"/AB_VERSION=\"${NEW}\"/" astrabash.sh

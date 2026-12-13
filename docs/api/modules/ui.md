@@ -203,7 +203,7 @@ ab::ui::section "System Resources"
 ab::ui::stat "CPU"        "$(ab::os::cpu_usage)%"
 ab::ui::stat "Memory"     "$(ab::format::bytes "$(ab::os::free_memory)")" \
              "/ $(ab::format::bytes "$(ab::os::total_memory)")"
-ab::ui::stat "Disk /"     "$(ab::format::bytes "$(ab::os::disk_free /)")" "free"
+ab::ui::stat "Disk /"     "$(ab::format::bytes "$(ab::sys::disk_free /)")" "free"
 ab::ui::stat "Uptime"     "$(ab::time::format_duration "$(ab::os::uptime_seconds)")"
 
 ab::ui::alert_success "Dashboard Ready" "All checks complete"

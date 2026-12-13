@@ -52,6 +52,36 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   `ERR_FILE_NOT_WRITABLE` error; the timestamp read is rescued.
 
 ### Documentation
+- **Systematic accuracy audit of all API pages (`docs/api/accuracy-audit.md`, new).**
+  New scanner `scripts/audit_docs.sh` imports every published module, dumps the real
+  function set (`declare -F`) and checks every `ab::…` token referenced by
+  `docs/api/modules/*.md` against it. Result on 2.3.9: 37 pages carry ~394 ghost
+  references (functions that do not exist anywhere in the framework); the full
+  inventory, the verified-clean list and the rebuild queue are published in the
+  new report (wired into mkdocs nav).
+- **Five worst pages rebuilt on the real API with executed examples:** `sys.md`
+  (was documenting a fictional pid/ppid/kill API — now all 32 real functions),
+  `os.md` (was documenting env_get/fqdn/uid — now all 39), `validate.md` (was
+  documenting a fictional fluent API begin/field/errors — now all 35), `str.md`
+  (was documenting length/capitalize/html_escape — now all 32), `time.md` (was
+  documenting to_iso8601/throttle/sleep_until — now all 30). Every example in
+  every page was executed before publication; outputs captured verbatim.
+- **Arabic parallel reference added:** `sys.ar.md`, `os.ar.md`, `validate.ar.md`,
+  `str.ar.md`, `time.ar.md` — complete faithful translations (not excerpts) with
+  language-switch links on both sides and an "Arabic Reference" section in mkdocs nav.
+- **Unambiguous broken cross-references fixed across remaining pages** with
+  verified real equivalents so examples actually run: `ab::log::success` →
+  `ab::log::info`, `ab::log::section "X"` → `ab::log::info "── X ──"`,
+  `ab::validate::integer` → `is_integer`, `ab::validate::in_list` → `one_of`,
+  `ab::os::cpu_count` → `ab::os::cpu_cores`, `ab::os::disk_free` →
+  `ab::sys::disk_free`, `ab::os::load_average` → `ab::sys::load_avg`,
+  `ab::sys::sleep` → `ab::time::sleep`, `ab::uuid::v4` → `ab::crypto::uuid`.
+  `log.md` deliberately excluded (8 of its 18 documented functions are ghosts —
+  full rebuild queued).
+- **mkdocs fixes:** `log` nav entry pointed at `api/index.md` instead of
+  `api/modules/log.md`; `store_advanced` and `log_advanced` were not in the nav at
+  all; all 93 nav entries now verified against the filesystem (0 missing) and all
+  relative links in the touched pages verified (0 missing).
 - **`docs/api/modules/arr.md` rebuilt on the real API.** Removed nine phantom
   functions that never existed (`length`, `get`, `set`, `map_into`, `filter_into`,
   `each`, `sort_num`, `to_lines`, `sum`/`min`/`max`/`avg`), documented the 32 real

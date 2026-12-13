@@ -59,7 +59,7 @@ for item in "${ITEMS[@]}"; do
   ab::task::run_async process "${item}"
 done
 ab::task::wait_all
-ab::log::success "All tasks complete"
+ab::log::info "All tasks complete"
 ```
 
 ### `ab::task::wait_timeout TID SECONDS`
@@ -106,7 +106,7 @@ Print the task's exit code.
 
 ```bash
 RC="$(ab::task::exit_code "${TID}")"
-[[ "${RC}" == "0" ]] && ab::log::success "Task succeeded"
+[[ "${RC}" == "0" ]] && ab::log::info "Task succeeded"
 ```
 
 ### `ab::task::elapsed TID`
@@ -285,7 +285,7 @@ for entry in "${SERVICES[@]}"; do
   OUTPUT="$(ab::task::output "${tid}")"
 
   if [[ "${RC}" == "0" ]]; then
-    ab::log::success "  ${OUTPUT}"
+    ab::log::info "  ${OUTPUT}"
     HEALTHY=$(( HEALTHY + 1 ))
   else
     ab::log::error "  ${OUTPUT}"

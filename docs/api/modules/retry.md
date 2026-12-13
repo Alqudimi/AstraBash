@@ -172,7 +172,7 @@ ab::retry::run --max 5 --on-fail on_fail start_service
 ```bash
 on_success() {
   local attempt="$1"
-  ab::log::success "Succeeded on attempt ${attempt}"
+  ab::log::info "Succeeded on attempt ${attempt}"
 }
 
 ab::retry::run --max 3 --on-success on_success check_health
@@ -251,7 +251,7 @@ check_service() {
 }
 
 for service in "${SERVICES[@]}"; do
-  check_service "${service}" && ab::log::success "[${service}] Healthy"
+  check_service "${service}" && ab::log::info "[${service}] Healthy"
 done
 ```
 

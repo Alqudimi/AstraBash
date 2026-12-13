@@ -375,7 +375,7 @@ ab::log::info "Size: $(ab::format::bytes "${size}")"
 NEW_CONFIG='{"version": 2, "debug": false}'
 ab::file::write_atomic "${CONFIG}" "${NEW_CONFIG}"
 
-ab::log::success "Config updated"
+ab::log::info "Config updated"
 ```
 
 ---

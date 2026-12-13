@@ -89,7 +89,7 @@ Exit 0 if any notification backend is available.
 if ab::notify::available; then
   ab::notify::success "Done" "Task complete"
 else
-  ab::log::success "Done: Task complete"
+  ab::log::info "Done: Task complete"
 fi
 ```
 

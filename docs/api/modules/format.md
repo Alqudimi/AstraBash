@@ -260,7 +260,7 @@ ab::format::table "Metric" "Value" -- \
 
 ab::format::hr
 [[ "${ERRORS}" -eq 0 ]] && \
-  ab::log::success "All clean!" || \
+  ab::log::info "All clean!" || \
   ab::log::warn "${ERRORS} errors encountered"
 ```
 

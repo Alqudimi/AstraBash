@@ -191,10 +191,10 @@ fi
 ab::ini::load "${CONFIG_FILE}" "CFG"
 
 # Validate
-ab::validate::integer "${CFG_SERVER_PORT}" || \
+ab::validate::is_integer "${CFG_SERVER_PORT}" || \
   ab::log::fatal "Invalid port: ${CFG_SERVER_PORT}"
 
-ab::validate::in_list "${CFG_LOGGING_LEVEL}" "debug" "info" "warn" "error" || \
+ab::validate::one_of "${CFG_LOGGING_LEVEL}" "debug" "info" "warn" "error" || \
   ab::log::fatal "Invalid log level: ${CFG_LOGGING_LEVEL}"
 
 ab::log::info "Server: ${CFG_SERVER_HOST}:${CFG_SERVER_PORT}"

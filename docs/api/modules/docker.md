@@ -375,7 +375,7 @@ IMAGE="registry.example.com/myapp"
 TAG="${1:-latest}"
 HEALTH_URL="http://localhost:8080/health"
 
-ab::log::section "Deploying ${SERVICE}:${TAG}"
+ab::log::info "── Deploying ${SERVICE}:${TAG} ──"
 
 # Build and push
 ab::log::info "Building image..."
@@ -404,7 +404,7 @@ ab::docker::run "${IMAGE}:${TAG}" \
 ab::log::info "Waiting for health check..."
 ab::retry::run --max 20 --delay 3 ab::http::get "${HEALTH_URL}"
 
-ab::log::success "Deployment complete: ${SERVICE}:${TAG}"
+ab::log::info "Deployment complete: ${SERVICE}:${TAG}"
 ```
 
 ---
