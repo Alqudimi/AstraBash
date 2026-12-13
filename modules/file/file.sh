@@ -203,10 +203,20 @@ ab::file::backup() {
     return 1
   }
   local ts
-  ts="$(date '+%Y%m%d%H%M%S')"
+  # Defensive rescue: a timestamp read must never abort the caller under
+  # set -e, however exotic the environment.
+  ts="$(date '+%Y%m%d%H%M%S' 2>/dev/null || printf '')"
   local bak="${backup_dir}/$(basename "${path}").${ts}.bak"
-  mkdir -p "${backup_dir}"
-  cp "${path}" "${bak}"
+  # Unwritable backup_dir used to abort the caller via mkdir/cp under
+  # set -e — fail clean with rc=1 and a typed error instead.
+  if ! mkdir -p "${backup_dir}" 2>/dev/null; then
+    ab::error::throw "${AB_ERR_FILE_NOT_WRITABLE}" "${backup_dir}"
+    return 1
+  fi
+  if ! cp "${path}" "${bak}" 2>/dev/null; then
+    ab::error::throw "${AB_ERR_FILE_NOT_WRITABLE}" "${bak}"
+    return 1
+  fi
   printf '%s' "${bak}"
 }
 
