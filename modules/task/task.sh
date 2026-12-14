@@ -63,19 +63,32 @@ _ab_task_new_id() {
   #   ab::task::run_async ... &
   # mints ids from several subshells of the same shell simultaneously;
   # mkdir(2) is atomic, so exactly one contender wins and ids stay
-  # unique. The wait is bounded (25 x 10ms): if a holder dies before
-  # releasing, the loser proceeds unlocked — degraded to the pre-lock
-  # behavior rather than hanging. The shell-level EXIT trap removes the
-  # whole tmpdir (lock included) on normal termination.
+  # unique. Since 2.3.15 the winner writes its pid inside the lock dir
+  # and a contender that finds the holder DEAD steals the directory
+  # instead of degrading. The wait budget is 500 x 10ms (5s) — 20x the
+  # old 250ms, which a loaded CI runner could legitimately exceed while
+  # the holder was alive and slow, minting duplicate ids (observed:
+  # 10 parallel spawns -> 9 unique ids). Degradation now requires the
+  # holder to stay ALIVE for the whole 5s window — pathological, not
+  # merely slow. The shell-level EXIT trap removes the whole tmpdir
+  # (lock included) on normal termination.
   local cfile="${_AB_TASK_TMPDIR}/.counter"
   local lock_dir="${_AB_TASK_TMPDIR}/.counter.lock.d"
   mkdir -p "${_AB_TASK_TMPDIR}" 2>/dev/null || true
 
-  local locked=0 tries=0
-  while (( tries < 25 )); do
+  local locked=0 tries=0 holder_pid=""
+  while (( tries < 500 )); do
     if mkdir "${lock_dir}" 2>/dev/null; then
+      # Identity for contender-side liveness checks (best-effort)
+      printf '%s' "${BASHPID:-${$}}" >"${lock_dir}/pid" 2>/dev/null || true
       locked=1
       break
+    fi
+    holder_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
+    if [[ "${holder_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${holder_pid}" 2>/dev/null; then
+      # Holder is provably dead — steal the lock dir and retry
+      rm -rf "${lock_dir}" 2>/dev/null || true
+      continue
     fi
     sleep 0.01 2>/dev/null || true
     tries=$(( tries + 1 ))
@@ -90,7 +103,7 @@ _ab_task_new_id() {
   printf '%d' "${n}" >"${cfile}" 2>/dev/null || true
 
   if [[ "${locked}" == "1" ]]; then
-    rmdir "${lock_dir}" 2>/dev/null || true
+    rm -rf "${lock_dir}" 2>/dev/null || true
   fi
 
   _AB_TASK_COUNTER="${n}"

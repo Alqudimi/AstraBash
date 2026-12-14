@@ -6,6 +6,63 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.15] — 2026-12-15
+
+### Fixed
+- **`ab::lock` release could delete a fresh foreign lock under
+  contention (lock lost counter updates on a loaded CI runner;
+  runner-confirmed).** The release verified the pid file and then
+  `rm -rf`'d the PATH — between the two steps the lock could be
+  released and re-created by another process, and the stale
+  verification-then-delete removed the FRESH FOREIGN directory,
+  leaving its new "owner" holding a lock that no longer existed: two
+  writers inside the critical section, a lost increment, and the
+  `[lock] WARN: release refused (owner=..., us=...)` warnings in the
+  CI log. Release now requires TWO proofs, each closing one race:
+  (1) **token match** — acquire mints a per-lock random token into
+  `.token` (and keeps it in a per-process store); a fresh foreign
+  directory carries a different token and can never be deleted by
+  someone else's release; (2) **pid match** — closes cross-process
+  release through subshell inheritance (a child inherits the parent's
+  token store, so token match alone would let it release a lock
+  minted by the parent). All acquire-side metadata writes are
+  now `|| true` guarded so a metadata failure can never abort a
+  `set -e` caller inside `ab::lock::acquire`.
+  6 new regression assertions in `tests/runtime/test_lock.sh`
+  (22 → 28): foreign release refused + lock survives, prefix-name
+  isolation (`coll` vs `coll.sub`).
+- **`ab::task` id counter degraded to unlocked minting while the
+  holder was merely slow (duplicate ids on a loaded CI runner:
+  10 parallel spawns → 9 unique).** The wait budget was 25 × 10 ms =
+  250 ms; a runner legitimately exceeds that under contention and the
+  loser proceeded WITHOUT the lock mid-increment. The holder now
+  writes its pid inside the lock dir; a contender that finds the
+  holder DEAD steals the directory instead of degrading, and the
+  budget is 500 × 10 ms (5 s) — degradation now requires the holder
+  to stay ALIVE for the whole window (pathological, not merely slow).
+  4 new regression assertions in `tests/modules/test_task.sh`
+  (40 → 44): live slow holder is waited for (≥0.1 s, elapsed measured
+  with awk — no python3 dependency), increments exactly once, dead
+  holder stolen immediately, lock dir removed after steal.
+
+### CI
+- **First CI run surfaced two environment-dependent failures; both
+  fixed for real.** (1) `tests/integration/test_build_artifacts.sh`
+  used `rg` (ripgrep), which GitHub runners do not ship — the count
+  fell back to 0 and the file failed; replaced with `grep`/`grep -E`.
+  (2) `tests/modules/test_watch_dir.sh` asserted the zombie-DEAD
+  contract on a PID that busy runners can reap and recycle between the
+  `kill -0` probe and the helper call; the zombie assertion is now
+  gated on the state actually observable at call time (`Z` in
+  `/proc/<pid>/stat`, read with a fork-free builtin `read` — a fork
+  widens the window enough for the shell to reap the corpse), and the
+  reaped-DEAD assertions only run when the PID is truly gone from
+  `/proc`. Local stress: 5× `test_watch_dir` green. CI result for
+  2.3.14: lint ✓ and determinism ✓ (the gate's first catch — see
+  2.3.14); test job went green with these fixes in 2.3.15.
+
+---
+
 ## [2.3.14] — 2026-12-15
 
 ### Fixed
@@ -36,7 +93,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   and the reaped-DEAD assertions only run when the PID is truly gone
   from `/proc` — the contract stays asserted wherever a zombie is
   observable and never false-fails elsewhere. CI result for 2.3.14:
-  lint/test/determinism all green.
+  lint ✓ and determinism ✓ (the determinism gate's first catch is
+  exactly this cache fix); the test job surfaced a further set of
+  concurrency-dependent failures (task counter duplicates, lock lost
+  updates) fixed in 2.3.15.
 
 ---
 

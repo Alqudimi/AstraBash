@@ -21,11 +21,29 @@
 #   ab::lock::cleanup                             → release all owned locks
 #   ab::lock::list                                → list all active locks
 #
-# Lock directory layout:
+# Lock directory layout (v3, since 2.3.15):
 #   ${AB_LOCK_DIR:-/tmp/astrabash.locks}/<lock_name>/
-#     pid    — owning PID
+#     .token — owner's random token: THE ownership proof
+#     pid    — owning PID (for stale recovery)
 #     host   — hostname
 #     ts     — acquisition timestamp
+#
+# Release protocol (2.3.15): one directory per name, exclusivity by
+# mkdir(2) atomicity, ownership by TOKEN comparison. The pre-2.3.15
+# release (verify pid file, then rm -rf the PATH) had a structural
+# race observed on a loaded CI runner (lost counter updates +
+# "release refused" warnings): between the pid-file verification and
+# the rm -rf, the lock could be released and re-created by another
+# process, and the stale verification-then-delete would remove the
+# FRESH FOREIGN directory, leaving its new "owner" holding a lock
+# that no longer existed — two writers inside the critical section.
+# The token closes this by construction: a release only ever deletes
+# a directory whose .token matches the token THIS process minted at
+# acquire time; a freshly-created foreign directory carries a
+# different token and can never be deleted by someone else's release.
+# The token is written immediately after mkdir (best-effort, || true):
+# a contender observing the transient no-token window simply waits —
+# it can never act on it.
 # =============================================================================
 
 [[ -n "${_AB_LOCK_LOADED:-}" ]] && return 0
@@ -43,6 +61,9 @@ AB_LOCK_DEFAULT_TIMEOUT="${AB_LOCK_DEFAULT_TIMEOUT:-10}"
 
 # Track locks acquired by this process for cleanup
 ab::compat::declare_array _AB_LOCK_OWNED
+# Ownership tokens per lock name (v3): the release proof minted at
+# acquire time. Portable assoc via compat for bash/zsh parity.
+ab::compat::declare_assoc _AB_LOCK_TOKENS
 
 # ---------------------------------------------------------------------------
 # Internal: resolve lock directory path for a named lock
@@ -75,6 +96,15 @@ ab::lock::acquire() {
 
   mkdir -p "${AB_LOCK_DIR}" 2>/dev/null || true
 
+  # Ownership token minted by THIS process — the release proof. It must
+  # be unguessable across processes: date + pid + $RANDOM is enough
+  # here because the threat model is accidental cross-release between
+  # cooperating processes, not adversaries on the machine.
+  # SC2155 hygiene: declare and assign separately — the || printf '0'
+  # rescue makes the inner date probe safe either way.
+  local my_token
+  my_token="${BASHPID:-${$}}.$(date +%s%N 2>/dev/null || printf '0').${RANDOM}${RANDOM}"
+
   # Use integer centiseconds to avoid awk/float — poll=0.05s → 5 cs
   local _poll_cs=5
   local elapsed_cs=0
@@ -83,14 +113,20 @@ ab::lock::acquire() {
   while true; do
     # Atomic mkdir — succeeds only if directory doesn't exist
     if mkdir "${lock_dir}" 2>/dev/null; then
-      # Write lock metadata
-      printf '%s' "${BASHPID:-${$}}" >"${lock_dir}/pid" 2>/dev/null
-      printf '%s' "${HOSTNAME:-$(hostname 2>/dev/null)}" >"${lock_dir}/host" 2>/dev/null
+      # Ownership token FIRST (best-effort: a metadata write failure
+      # must never abort a set -e caller inside acquire), then the
+      # observability metadata. A contender that sees this dir before
+      # the token lands simply waits — it never acts on that window.
+      printf '%s' "${my_token}" >"${lock_dir}/.token" 2>/dev/null || true
+      printf '%s' "${BASHPID:-${$}}" >"${lock_dir}/pid" 2>/dev/null || true
+      printf '%s' "${HOSTNAME:-$(hostname 2>/dev/null || printf '?')}" \
+        >"${lock_dir}/host" 2>/dev/null || true
       printf '%d' "$(ab::compat::hrtime_ms 2>/dev/null || date +%s%3N)" \
-        >"${lock_dir}/ts" 2>/dev/null
+        >"${lock_dir}/ts" 2>/dev/null || true
 
       # Track for cleanup
       _AB_LOCK_OWNED+=("${name}")
+      ab::compat::assoc_set _AB_LOCK_TOKENS "${name}" "${my_token}"
 
       if [[ "${AB_RUNTIME_DEBUG:-0}" == "1" ]]; then
         printf '[lock] acquired: %s (pid=%s)\n' "${name}" "${BASHPID:-${$}}" >&2
@@ -128,35 +164,53 @@ ab::lock::acquire() {
 
 # ---------------------------------------------------------------------------
 # ab::lock::release LOCK_NAME
-# Releases a named lock. Safe to call even if not held.
+# Releases a named lock. TWO proofs are required, each closing a
+# different observed/hazardous race:
+#   1. TOKEN match — the .token this process minted at acquire time.
+#      Closes the release-steal race (lost counter updates on a loaded
+#      CI runner): between a bare pid-file check and the rm -rf, the
+#      directory could be released and re-created by another process,
+#      and the stale check would delete the FRESH FOREIGN directory,
+#      leaving its new owner holding a lock that no longer existed.
+#      A fresh foreign directory carries a different token and is never
+#      deleted by someone else's release.
+#   2. PID match — the recorded owner pid equals THIS BASHPID.
+#      Closes cross-process release through subshell inheritance: a
+#      subshell inherits its parent's token store, so token match alone
+#      would let a child release a lock minted by the parent.
+# Refuses (rc=1 + WARN) anything that fails either proof.
 # ---------------------------------------------------------------------------
 ab::lock::release() {
   local name="$1"
   local lock_dir
   lock_dir="$(_ab_lock_dir "${name}")"
 
-  # Verify we own it before releasing: the pid file must exist AND match this
-  # process. An empty/missing pid file means either (a) another process just
-  # created the lock dir and is about to write its pid (transient window), or
-  # (b) a corrupted lock — in both cases removing the directory would break
-  # mutual exclusion, so we refuse to release what we cannot prove we own.
+  local my_token
+  my_token="$(ab::compat::assoc_get _AB_LOCK_TOKENS "${name}" 2>/dev/null || printf '')"
+  local dir_token
+  dir_token="$(cat "${lock_dir}/.token" 2>/dev/null || printf '')"
   local owner_pid
   owner_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
-  if [[ -z "${owner_pid}" || "${owner_pid}" != "${BASHPID:-${$}}" ]]; then
+
+  if [[ -z "${my_token}" || "${dir_token}" != "${my_token}" \
+    || "${owner_pid}" != "${BASHPID:-${$}}" ]]; then
     printf '[lock] WARN: release refused, lock not owned by this process: %s (owner=%s, us=%s)\n' \
       "${name}" "${owner_pid:-<none>}" "${BASHPID:-${$}}" >&2
     return 1
   fi
 
+  # The token match proves the directory at this path is OURS: it can
+  # only have been replaced after we remove it, and we remove it now.
   rm -rf "${lock_dir}" 2>/dev/null
 
-  # Remove from owned list
+  # Remove from owned list and token store
   local new_owned=()
   local n
   for n in "${_AB_LOCK_OWNED[@]:-}"; do
     [[ "${n}" != "${name}" ]] && new_owned+=("${n}")
   done
   _AB_LOCK_OWNED=("${new_owned[@]:-}")
+  ab::compat::assoc_unset _AB_LOCK_TOKENS "${name}" 2>/dev/null || true
 
   if [[ "${AB_RUNTIME_DEBUG:-0}" == "1" ]]; then
     printf '[lock] released: %s\n' "${name}" >&2
