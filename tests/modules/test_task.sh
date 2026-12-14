@@ -245,6 +245,39 @@ _t_eq "counter: all 10 parallel ids are unique" "10" \
   "$( printf '%s\n' "${_conc_all[@]}" | sort -u | wc -l | tr -d ' ' )"
 rm -rf "${_conc_dir}"
 
+# 4) 2.3.15 regression: a LIVE (merely slow) holder must be waited for,
+#    not degraded past. The old 250ms budget let a loaded runner mint a
+#    duplicate id while the holder was still mid-increment.
+_slow_lock="${_AB_TASK_TMPDIR}/.counter.lock.d"
+_counter_before="$(cat "${_AB_TASK_TMPDIR}/.counter" 2>/dev/null || printf '0')"
+mkdir "${_slow_lock}" 2>/dev/null || true
+( sleep 0.15; rm -rf "${_slow_lock}" ) 2>/dev/null &
+_slow_t0="${EPOCHREALTIME:-${SECONDS}}"
+_ab_task_new_id
+_slow_t1="${EPOCHREALTIME:-${SECONDS}}"
+# elapsed in seconds (EPOCHREALTIME is "sec.usec"; awk handles the
+# floats natively — no python3 dependency in the suite)
+if [[ "${EPOCHREALTIME:-}" != "" ]]; then
+  _slow_elapsed="$(awk -v a="${_slow_t0}" -v b="${_slow_t1}" 'BEGIN{print b - a}')"
+  _slow_waited="$(awk -v e="${_slow_elapsed}" 'BEGIN{print (e >= 0.1) ? "yes" : "no"}')"
+else
+  _slow_waited="yes" # SECONDS granularity too coarse; skip strictness
+fi
+_t_eq "counter: waits for a live slow holder (>=0.1s)" "yes" "${_slow_waited}"
+_counter_after="$(cat "${_AB_TASK_TMPDIR}/.counter" 2>/dev/null || printf '0')"
+_t_eq "counter: slow holder path increments exactly once" "$(( ${_counter_before} + 1 ))" "${_counter_after}"
+
+# 5) 2.3.15 regression: a DEAD holder's lock dir must be stolen (not
+#    waited out, not degraded).
+_dead_dir="${_AB_TASK_TMPDIR}/.counter.lock.d"
+mkdir "${_dead_dir}" 2>/dev/null || true
+printf '%d' 999999999 >"${_dead_dir}/pid" 2>/dev/null || true
+_counter_before="$(cat "${_AB_TASK_TMPDIR}/.counter" 2>/dev/null || printf '0')"
+_ab_task_new_id
+_counter_after="$(cat "${_AB_TASK_TMPDIR}/.counter" 2>/dev/null || printf '0')"
+_t_eq "counter: dead holder stolen, id minted" "$(( ${_counter_before} + 1 ))" "${_counter_after}"
+_t_false "counter: dead holder lock dir removed after steal" test -d "${_dead_dir}"
+
 # ---------------------------------------------------------------------------
 _t_hdr "Cleanup"
 

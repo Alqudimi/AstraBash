@@ -189,6 +189,34 @@ _t_eq "concurrent: no lost updates (5 increments)" "5" "${FINAL}"
 rm -f "${COUNTER_FILE}"
 
 # ---------------------------------------------------------------------------
+_t_hdr "Ownership: a foreign process cannot release our lock"
+
+# v3 contract: release removes exactly <name>.<own pid> — a child
+# subshell (different BASHPID) cannot remove the parent's lock, and the
+# lock survives the refused attempt. This structurally prevents the
+# release-steal race that lost counter updates on a loaded CI runner.
+ab::lock::acquire own_lock
+FR=0
+(
+  export AB_LOCK_DIR
+  source "${AB_ROOT_DIR}/runtime/lock.sh"
+  ab::lock::release own_lock 2>/dev/null
+) || FR=$?
+_t_true "foreign release is refused" test "${FR}" -ne 0
+_t_true "lock survives foreign release attempt" ab::lock::is_locked own_lock
+ab::lock::release own_lock
+_t_false "owner can release afterwards" ab::lock::is_locked own_lock
+
+# ---------------------------------------------------------------------------
+_t_hdr "Prefix collisions do not cross names"
+
+ab::lock::acquire coll.sub
+_t_false "is_locked('coll') ignores coll.sub entries" ab::lock::is_locked coll
+_t_true "is_locked('coll.sub') sees the real entry" ab::lock::is_locked coll.sub
+ab::lock::release coll.sub
+_t_false "coll.sub released" ab::lock::is_locked coll.sub
+
+# ---------------------------------------------------------------------------
 _t_hdr "Cleanup test directory"
 
 ab::lock::cleanup
