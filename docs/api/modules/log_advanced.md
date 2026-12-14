@@ -1,193 +1,228 @@
 # log — Advanced Logging Patterns
 
-This page supplements the [main log API reference](../index.md#log) with advanced patterns for structured logging, log rotation, log aggregation, and CI/CD integration.
+This page supplements the [log API reference](log.md) with advanced
+patterns for structured logging, log rotation, log aggregation, and CI/CD
+integration. Every pattern uses only the **real** `log` API (18 functions)
+and every example was executed before publication (AstraBash 2.3.12).
+
+> **Accuracy note (2026-12-15).** Earlier versions of this page invented
+> several interfaces that do not exist anywhere in the framework:
+> `ab::log::add_file`, `ab::log::set_max_size`, `ab::log::set_max_files`,
+> `ab::log::push_context` / `ab::log::pop_context`, the formats
+> `github_actions` / `gitlab_ci`, and the environment variables
+> `AB_LOG_FORMAT`, `AB_LOG_STDERR`, `AB_LOG_TIMESTAMPS`,
+> `AB_LOG_TIMESTAMP_FORMAT`, `AB_LOG_LEVEL`, `AB_LOG_FILE`. The module
+> reads **no** environment variables; all configuration goes through the
+> `ab::log::set_format` / `ab::log::set_level` / `ab::log::set_file`
+> functions (see [log.md](log.md) and the
+> [accuracy audit](../accuracy-audit.md)).
 
 ---
 
 ## Structured Logging
 
-### JSON Output Mode
+### JSON output mode
 
-Enable JSON log output for structured log aggregation:
+Configure the format with `ab::log::set_format` — **after** importing the
+module (there is no `AB_LOG_FORMAT` environment variable):
 
 ```bash
 ab::import log
 
-# Enable JSON output
-export AB_LOG_FORMAT=json
-source astrabash.sh   # or set before sourcing
-
-ab::log::info "Server started" '{"port":8080,"env":"prod"}'
-# Output:
-# {"level":"INFO","ts":"2026-05-31T14:22:00Z","msg":"Server started","port":8080,"env":"prod"}
+ab::log::set_format json
+ab::log::info "Server started"
+# → {"ts":"2026-12-14T19:13:43","level":"INFO","msg":"Server started"}
 ```
 
-### Key-Value Fields
+### Key-value fields
 
-Append structured fields to any log message:
+Append structured fields with `ab::log::structured LEVEL MESSAGE k=v …`
+(or simply pass extra words to any level function — the message is
+`"$*"`-joined):
 
 ```bash
-ab::log::info "Request processed" \
-  "duration_ms=45" \
-  "user_id=42" \
-  "status=200"
-# Output: [INFO] Request processed duration_ms=45 user_id=42 status=200
+ab::log::disable_timestamps
+ab::log::info "Request processed" duration_ms=45 user_id=42 status=200
+# → INFO Request processed duration_ms=45 user_id=42 status=200
+
+ab::log::structured INFO "Request done" duration_ms=45
+# (json format) → {"ts":"2026-12-14T19:13:43","level":"INFO","msg":"Request done duration_ms=45"}
+ab::log::enable_timestamps
 ```
+
+Note the fields are appended to `msg` as plain text — the module does not
+parse them into JSON keys. Keep messages single-line when a parser
+consumes the output.
 
 ---
 
-## Log Contexts
+## Context tagging
+
+There is no `push_context`/`pop_context` stack. The module has **one**
+settable global prefix — compose it yourself:
 
 ```bash
-ab::import log
-
-# Add a persistent context tag to all log messages
-ab::log::push_context "deployment"
-
+_AB_LOG_PREFIX="[deployment] "
 ab::log::info "Starting"
-# → [INFO][deployment] Starting
+# → 2026-12-14T19:13:43 INFO [deployment] Starting
 
-ab::log::push_context "api-gateway"
+_AB_LOG_PREFIX="[deployment][api-gateway] "
 ab::log::info "Configured"
-# → [INFO][deployment][api-gateway] Configured
+# → 2026-12-14T19:13:43 INFO [deployment][api-gateway] Configured
 
-ab::log::pop_context
-ab::log::info "Moving to next service"
-# → [INFO][deployment] Moving to next service
-
-ab::log::pop_context
+_AB_LOG_PREFIX=""    # remove the tag
 ```
 
 ---
 
-## Log Levels Reference
+## Log levels reference
+
+Five levels, lowest to highest — there is **no `success` level**:
+
+```
+DEBUG (0) < INFO (1) < WARN (2) < ERROR (3) < FATAL (4)
+```
 
 ```bash
-# Level hierarchy (lowest to highest):
-# debug < info < success < warn < error < fatal
-
-# Set minimum level
 ab::log::set_level debug     # show everything
-ab::log::set_level info      # hide debug (default)
-ab::log::set_level warn      # only warn, error, fatal
-ab::log::set_level error     # only error and fatal
+ab::log::set_level info      # hide DEBUG (the default)
+ab::log::set_level warn      # only WARN, ERROR, FATAL
+ab::log::set_level error     # only ERROR and FATAL
 
-# Check current level
-LEVEL="$(ab::log::get_level)"
+LEVEL="$(ab::log::get_level)"   # current level name, e.g. ERROR
 
-# Temporarily suppress all output
+# Temporarily silence everything (FATAL still exits 1 — use with care!)
 ab::log::set_level fatal
 run_noisy_command
-ab::log::set_level info   # restore
+ab::log::set_level info    # restore
 ```
 
 ---
 
-## Multiple Output Targets
+## Output targets
+
+`ab::log::set_file` configures **one** log file (there is no
+`ab::log::add_file` and no per-file level). Every emitted record goes to
+its normal stream *and* to the file in plain text:
 
 ```bash
-# Log to file AND stderr
+# stdout (DEBUG/INFO) + stderr (WARN/ERROR/FATAL) + one plain-text file
 ab::log::set_file "/var/log/deploy.log"
-ab::log::add_file "/var/log/all.log"    # also write to second file
+ab::log::info "Deploy started"     # → stdout AND /var/log/deploy.log
+ab::log::warn "Disk usage at 78%"  # → stderr AND /var/log/deploy.log
 
-# Log to file ONLY (silence stderr)
-AB_LOG_STDERR=0 source astrabash.sh
-ab::log::set_file "/var/log/deploy.log"
+# Disable file output
+ab::log::set_file ""
+```
 
-# Log to multiple files with different levels
-ab::log::set_file "/var/log/deploy.log"           # all levels
-ab::log::add_file "/var/log/errors.log" error     # errors only
-ab::log::add_file "/var/log/debug.log"  debug     # debug+ (verbose)
+Want two destinations with different content? Do it with shell
+redirection — the streams are already split by level:
+
+```bash
+bash ./myapp.sh 2>>/var/log/errors.log >>/var/log/info.log
 ```
 
 ---
 
-## Log Rotation
+## Log rotation
+
+One function, size-based — there is no `set_max_size`/`set_max_files`:
 
 ```bash
-ab::import log
-
-# Rotate when file exceeds 10MB
 ab::log::set_file "/var/log/app.log"
-ab::log::set_max_size "10MB"
 
-# Or rotate by count
-ab::log::set_max_files 5   # keep 5 rotated files
-
-# Rotate manually
+# Rotate when the file reaches 10 MB (the default):
 ab::log::rotate
-# Renames: app.log → app.log.1 → app.log.2 ...
+# → 2026-12-14T19:09:26 INFO Log rotated: /var/log/app.log.20261214190926.bak
+
+# Or any size you want (bytes):
+ab::log::rotate 1048576    # 1 MB
+```
+
+The rotated file is renamed to `<file>.<YYYYMMDDHHMMSS>.bak`; call
+`ab::log::rotate` before writes (e.g., at the top of a loop) to keep the
+file bounded. Housekeeping of old `.bak` files is yours:
+
+```bash
+ls -1t /var/log/app.log.*.bak | tail -n +6 | xargs -r rm --   # keep newest 5
 ```
 
 ---
 
 ## Timestamps
 
-```bash
-# Enable timestamps on all messages
-export AB_LOG_TIMESTAMPS=1
-ab::log::info "This has a timestamp"
-# → [2026-05-31 14:22:00] [INFO] This has a timestamp
+On by default (`%Y-%m-%dT%H:%M:%S`, local time). Toggle only — there is
+no custom-format variable:
 
-# Custom timestamp format
-export AB_LOG_TIMESTAMP_FORMAT="%Y-%m-%dT%H:%M:%S"
-ab::log::info "ISO timestamp"
-# → [2026-05-31T14:22:00] [INFO] ISO timestamp
+```bash
+ab::log::disable_timestamps
+ab::log::info "no timestamp"    # → INFO no timestamp
+ab::log::enable_timestamps
+ab::log::info "with timestamp"  # → 2026-12-14T19:12:04 INFO with timestamp
 ```
 
 ---
 
-## CI Integration
+## CI integration
+
+`ab::log::set_format` understands exactly three values: `text`,
+`json`, `structured` — anything else behaves as `text`. There are no
+`github_actions` / `gitlab_ci` formats. Detect the CI platform yourself
+and pick a real format:
 
 ```bash
-# GitHub Actions — fold output into collapsible groups
-if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-  ab::log::set_format github_actions
-fi
-# Output:
-# ::group::Section Title
-# ::notice::Info message
-# ::warning::Warn message
-# ::error::Error message
-# ::endgroup::
+ab::import log
 
-# GitLab CI — section markers
-if [[ "${GITLAB_CI:-}" == "true" ]]; then
-  ab::log::set_format gitlab_ci
-fi
+case "${CI:-}" in
+  true)  ab::log::set_format json ;;    # GitHub Actions / GitLab CI: one JSON per line
+  *)     ab::log::set_format text ;;
+esac
+
+ab::log::info "Build started"
+# (on CI) → {"ts":"2026-12-14T19:13:43","level":"INFO","msg":"Build started"}
 ```
+
+GitHub Actions annotation syntax (`::error::…`) you can emit yourself with
+plain `printf` — it does not belong to the log module.
 
 ---
 
-## Performance: Disable in Tests
+## Silencing and capturing in tests
 
 ```bash
-# In test files: silence all logs for cleaner test output
-AB_LOG_LEVEL=fatal
+ab::import log
 
-# Or capture logs for assertion
-AB_LOG_FILE="/tmp/test-output.log"
-AB_LOG_STDERR=0
+# 1. Silence: set the level to FATAL (records below FATAL are filtered)
+ab::log::set_level fatal
+ab::log::info "silenced"          # → nothing, exit code unaffected
 
+# 2. Capture: point the file output at a temp path and assert on it
+ab::log::set_level info
+ab::log::set_file "/tmp/test-output.log"
 run_function_under_test
-
 grep -q "expected message" /tmp/test-output.log && _t_ok "log message correct"
 ```
 
+Both patterns are used by the framework's own test suites
+(`tests/modules/test_log.sh`).
+
 ---
 
-## Thread-Safe Logging
+## Thread-safe logging
 
-When multiple background tasks write to the same log file:
+Log *records* are single `printf` calls, but multi-line callers or concurrent
+`set_file` writers can interleave. For hard ordering, serialize writes
+through the runtime lock (the `ab::lock::with` / `ab::lock::acquire`
+functions are always available
+— `lock` is a runtime subsystem, **not** a module: do not `ab::import lock`):
 
 ```bash
-ab::import log lock
-
+ab::import log
 log_safe() {
   ab::lock::with "log-write" ab::log::info "$@"
 }
 
-# In parallel tasks — all writes are mutex-protected
+# In parallel tasks — writes are mutex-protected
 ab::task::run_async bash -c '
   for i in {1..10}; do
     log_safe "Task 1: step $i"
@@ -195,10 +230,14 @@ ab::task::run_async bash -c '
 '
 ```
 
+Verified: `ab::lock::with "test-lock" ab::log::info "from lock::with"`
+prints `2026-12-14T19:13:30 INFO from lock::with` (exit code 0).
+
 ---
 
 ## See Also
 
-- [log module basics](../index.md#log) — core API reference
-- [color module](color.md) — custom log colors
-- [lock module](../index.md#lock) — concurrent log writes
+- [log API reference](log.md) — the 18 real functions
+- [color module](color.md) — custom colors
+- [astrabash(7)](https://github.com/Alqudimi/AstraBash#readme) — concepts
+  and the runtime lock subsystem

@@ -1,4 +1,4 @@
-.TH ASTRABASH 7 "2026-05-28" "AstraBash 2.3.0" "AstraBash Concepts"
+.TH ASTRABASH 7 "2026-12-15" "AstraBash 2.3.12" "AstraBash Concepts"
 .SH NAME
 astrabash \- modular runtime framework for Bash and Zsh
 .SH DESCRIPTION
@@ -9,7 +9,7 @@ A module system with lazy loading and dependency resolution
 .IP \(bu 4
 14 runtime subsystems (kernel, registry, cache, events, lock, autoload, etc.)
 .IP \(bu 4
-29+ standard library modules (str, arr, math, log, task, store, http, etc.)
+46 standard library modules (str, arr, math, log, task, store, http, etc.)
 .IP \(bu 4
 An async task engine with parallel execution and worker pools
 .IP \(bu 4
@@ -139,7 +139,7 @@ The \fB:-\fR suffix is required to handle \fBset -u\fR (nounset mode).
 .SH ENVIRONMENT
 .TP
 .B AB_VERSION
-AstraBash version (read-only after boot).
+AstraBash version (set at boot).
 .TP
 .B AB_ROOT_DIR
 Path to the AstraBash installation directory.
@@ -149,15 +149,6 @@ Boot mode. Values: \fBfast\fR, \fBminimal\fR, \fBscan\fR, \fBpreload\fR, \fBultr
 .TP
 .B AB_PLUGINS_ENABLED
 Enable (\fB1\fR) or disable (\fB0\fR) plugin loading.
-.TP
-.B AB_LOG_LEVEL
-Minimum log level: \fBdebug\fR, \fBinfo\fR, \fBwarn\fR, \fBerror\fR, \fBfatal\fR.
-.TP
-.B AB_LOG_FILE
-If set, write logs to this file path.
-.TP
-.B AB_LOG_NO_COLOR
-If set to \fB1\fR, disable ANSI color in log output.
 .TP
 .B AB_LOCK_DIR
 Directory for lock files. Default: \fI/tmp/astrabash.locks\fR.
@@ -169,6 +160,11 @@ Set to \fB1\fR to enable the boot profiler.
 .B _AB_TASK_LAST_ID
 Set by \fBab::task::run_async\fR to the new task's ID.
 Read this immediately after calling run_async.
+.PP
+Note: the log module reads no environment variables. Configure it through
+\fBab::log::set_level\fR, \fBab::log::set_file\fR and
+\fBab::log::set_format\fR (\fBAB_LOG_LEVEL\fR, \fBAB_LOG_FILE\fR and
+\fBAB_LOG_NO_COLOR\fR, documented in older revisions, are read by nothing).
 .SH FILES
 .TP
 .I ~/.local/share/astrabash/
@@ -181,7 +177,7 @@ Main entry point. Source this in scripts.
 Boot orchestrator. Sources all 14 subsystems.
 .TP
 .I modules/
-Standard library modules (29+).
+Standard library modules (46).
 .TP
 .I plugins/
 Plugin directory.

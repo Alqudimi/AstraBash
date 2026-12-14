@@ -1,129 +1,380 @@
-.TH ASTRABASH-MODULES 7 "2026-05-28" "AstraBash 2.3.0" "AstraBash Module Reference"
+.TH ASTRABASH-MODULES 7 "2026-12-15" "AstraBash 2.3.12" "AstraBash Module Reference"
 .SH NAME
 astrabash-modules \- AstraBash standard library module reference
 .SH DESCRIPTION
-AstraBash provides 29+ standard library modules. This page summarizes
-all modules by category. For full API documentation, see
-the HTML docs or \fBab inspect \fIMODULE\fR.
+AstraBash provides 46 standard library modules. This page summarizes
+all modules by category — every function name below is verified against the
+real exports (declared via \fBdeclare -F\fR after importing all modules, on
+AstraBash 2.3.12). For full API documentation, see the docs/api directory or
+\fBab inspect \fIMODULE\fR.
 .SH TEXT AND FORMAT
 .TP
 .B str
-String manipulation: trim, upper, lower, length, contains, starts_with, ends_with,
-replace, replace_all, split, repeat, pad_left, pad_right, strip_ansi.
+String processing: trimming, case, length, search, replace, padding, split/join, ANSI stripping. Functions:
+.IP
+contains, count, dedent, ends_with, indent, index_of, is_alpha, is_empty
+is_numeric, join, len, lower, ltrim, normalize_ws, pad_center, pad_left
+pad_right, repeat, replace, replace_all, reverse, rtrim, slug, split
+starts_with, strip_ansi, substr, template, title, trim, truncate, upper.
 .TP
 .B fmt
-Terminal formatting: align, table, banner, hr.
+Terminal formatting: aligned columns, boxes, badges, tables, code blocks, diffs, durations. Functions:
+.IP
+align_center, align_left, align_right, badge, box, box_double, bytes
+code, columns, diff, duration, json_pretty, kv, kv_table, list, number
+ordered_list, percent, progress, progress_bar, ruler, section
+strip_ansi, table, table_simple, terminal_width, tree, tree_node
+visible_len, wrap.
 .TP
 .B format
-Human-readable formats: bytes, duration_s, duration_ms, number, percent, truncate,
-pad_left, pad_right, pad_center, table, banner, hr.
+Human-readable rendering: bytes, durations, numbers, percentages, tables, CSV/TSV/JSON rows. Functions:
+.IP
+banner, bytes, center, csv_row, duration_ms, duration_s, hr, json_str
+number, pad_left, pad_right, percent, table, truncate, tsv_row.
 .TP
 .B template
-Mustache-style template rendering: render, escape_html, slug.
+Mustache-style {{VAR}} template rendering with contexts, partials and filters. Functions:
+.IP
+clear_vars, escape_html, escape_shell, from_env, get_var, include
+load_partial, new_context, pop_context, push_context, register_filter
+register_partial, render, render_file, render_to_file, set_var, set_vars
+unset_var.
 .TP
 .B color
-ANSI colors: red, green, blue, yellow, cyan, magenta, bold, dim, italic,
-underline, reset, strip.
+ANSI color helpers: foreground/background/256-color/RGB, styles, gradients, auto-disable. Functions:
+.IP
+_rgb_to_256, ansi, bg, blink, bold, color256, color256_bg, depth, dim
+disable, enable, fg, gradient, hex, hex_bg, inverse, is_enabled, italic
+paint, palette, reset, rgb, rgb_bg, strike, strip, supported, theme_get
+theme_list, theme_load, theme_set, underline, wrap.
 .TP
 .B ansi
-Raw ANSI sequences: cursor_up, cursor_down, cursor_col, erase_line, erase_screen,
-save, restore, style.
+Raw ANSI escape sequences: cursor movement, erasing, styles, screen size, TTY detection. Functions:
+.IP
+bg, bg256, bg_rgb, blink, bold, color_depth, cursor_down, cursor_hide
+cursor_left, cursor_pos, cursor_restore, cursor_right, cursor_save
+cursor_show, cursor_up, dim, erase_line, erase_screen, erase_to_eol, fg
+fg256, fg_rgb, inverse, italic, reset, scroll_down, scroll_up, strip
+supports_color, underline.
 .SH DATA STRUCTURES
 .TP
 .B arr
-Array operations: push, pop, get, length, each, map, filter, contains, index_of,
-sort, reverse, unique, join, slice.
+Array operations: push/pop/get/set, map/filter/reduce, sort, chunk, flatten, set ops, stats. Functions:
+.IP
+chunk, contains, count, diff, every, filter, find, first, flatten
+index_of, intersect, join, last, map, pop, push, random, reduce, reverse
+shift, shuffle, slice, some, sort, sort_by, sort_desc, splice, split
+union, unique, unshift, zip.
 .TP
 .B math
-Integer arithmetic: add, sub, mul, div, mod, max, min, abs, clamp, pow,
-is_even, is_odd.
+Integer and float math: arithmetic, min/max, clamp, rounding, gcd/lcm, primes, statistics. Functions:
+.IP
+abs, add, avg, ceil, clamp, div, floor, from_binary, from_hex
+from_human_bytes, gcd, is_float, is_int, lcm, log, max, median, min, mod
+mul, percent, pow, random, random_range, round, sqrt, sub, sum
+to_binary, to_hex, to_human_bytes, to_octal.
 .TP
 .B json
-JSON handling: get, set, array, object, parse (requires jq or python3).
+JSON via jq/python3/node: get/set/delete, arrays, merge, validate, encode, pretty. Functions:
+.IP
+array_get, array_push, compact, delete, encode_string, from_env, get
+has, keys, length, merge, pretty, query, set, to_env, type, validate
+values.
 .TP
 .B store
-Key-value persistence with TTL: set, get, has, delete, list, dump, flush.
+Persistent key-value stores with TTL, counters, import/export, multi-store listing. Functions:
+.IP
+append, clear, close, count, decr, delete, destroy, dump, evict_expired
+export, flush, get, has, import, incr, keys, list_stores, open, restore
+set, snapshot, transaction_begin, transaction_commit
+transaction_rollback, ttl_get, ttl_set, values.
+.TP
+.B config
+Typed configuration: sections, get typed values, defaults, validation, export. Functions:
+.IP
+clear, count, dump, export, from_env, get, has, keys, load, load_env
+load_ini, load_kv, merge, sections, set, unset, write_env, write_ini.
+.TP
+.B ini
+INI file read/write: sections, keys, typed get, delete, to_env/to_json conversion. Functions:
+.IP
+dump, get, has, list_keys, list_sections, load, merge, save, set, to_env
+to_json, unset.
+.TP
+.B dotenv
+.env files: load, export, validation, diffs, parse. Functions:
+.IP
+diff, export_all, get, has, list, load, read, set, template, to_json
+unset, validate.
+.TP
+.B schema
+Data schema validation: typed fields, defaults, coercion, enum/number/string rules. Functions:
+.IP
+coerce, describe, destroy, errors, field, is_valid, new, validate
+validate_env.
+.TP
+.B semver
+Semantic versioning: compare, bump, sort, ranges, prerelease/build handling. Functions:
+.IP
+build, bump_major, bump_minor, bump_patch, bump_prerelease, compare, eq
+gt, gte, latest, lt, lte, major, minor, ne, oldest, parse, patch
+prerelease, satisfies, sort, strip_prefix, valid.
+.TP
+.B validate
+Input validation: strings, numbers, emails, UUIDs, IPs, dates, one-of lists. Functions:
+.IP
+all, any, assert, exact_len, in_range, is_alpha, is_alphanumeric
+is_base64, is_cidr, is_date, is_dir, is_email, is_executable, is_file
+is_float, is_hex, is_hostname, is_integer, is_ipv4, is_ipv6, is_numeric
+is_port, is_positive_integer, is_semver, is_slug, is_time, is_url
+is_uuid, matches, max_len, min_len, not_empty, not_matches, not_one_of
+one_of.
 .SH I/O AND SYSTEM
 .TP
 .B log
-Structured logging: debug, info, success, warn, error, fatal, section, set_level.
+Structured logging: 5 levels, text/json/structured formats, file output with rotation, audit trail, trace. Functions:
+.IP
+audit, debug, disable_color, disable_timestamps, enable_color
+enable_timestamps, error, fatal, flush, get_level, info, rotate
+set_file, set_format, set_level, structured, trace, warn.
 .TP
 .B file
-File operations: read, write, append, exists, size, is_dir, is_file, watch,
-copy, move, delete, make_dir.
+File operations: read/write/append, backup, checksum, glob, grep, head/tail, watch, tree. Functions:
+.IP
+absolute, append, backup, basename, checksum, copy, delete, diff
+dirname, exists, extension, find, glob, grep, head, is_executable
+is_readable, is_writable, lines, lock, mime_type, move, mtime, read
+size, tail, temp, temp_dir, tree, unlock, watch, write.
 .TP
 .B path
-Path manipulation: join, dirname, basename, expand, relative, is_absolute,
-normalize.
+Path manipulation: join, parent, basename, extension, resolve, sanitize, temp paths. Functions:
+.IP
+basename, common_prefix, depth, dirname, exists, expand, extension
+is_absolute, is_relative, is_subpath, join, normalize, relative, resolve
+sanitize, split, strip_extension, temp, temp_dir, with_extension.
 .TP
 .B env
-Environment variables: require, default, export_all, load_file, is_set.
+Environment variables: get/has, typed defaults, truthiness, interpolation, diff, export. Functions:
+.IP
+assert_vars, defaults, diff, expand, from_file, get, has, interpolate
+is_falsy, is_truthy, list, list_prefix, map_prefix, pop, push, require
+restore, set, snapshot, to_file, unset.
 .TP
 .B os
-OS detection: is_linux, is_macos, is_bsd, is_ci, distro, arch, kernel_version.
+OS detection and info: distro, arch, CPU, memory, disks, package managers, CI detection. Functions:
+.IP
+arch, ci_name, codename, cpu_cores, cpu_model, disk_info, distro
+distro_id, distro_version, env_type, family, free_memory, has_brew
+has_flatpak, has_snap, has_systemd, home, init_system, is_ci
+is_container, is_docker, is_linux, is_macos, is_podman, is_windows
+is_wsl, kernel_version, name, package_manager, pkg_install
+pkg_installed, pkg_search, pkg_update, service_manager, shell, terminal
+total_memory, user, version.
+.TP
+.B sys
+System metrics: load, memory, disk usage, uptime, CPU temperature, battery, processes. Functions:
+.IP
+arch, cpu_count, cpu_model, disk_free, disk_total, disk_used_pct
+env_var, hostname, is_container, is_linux, is_mac, is_root, is_wsl
+kernel, load_avg, memory_free, memory_total, memory_used_pct, os
+os_family, os_version, path_contains, reboot, service_start
+service_status, service_stop, shell_type, shell_version, shutdown
+temp_dir, uptime, whoami.
 .SH ASYNC AND CONCURRENCY
 .TP
 .B task
-Async task engine: run_async, wait, is_running, is_done, is_failed, status,
-output, exit_code, cancel, cancel_all, cleanup, run_parallel, run_pool,
-set_max_jobs, map, filter, reduce.
+Async task engine: run_async/run_parallel/run_pool, wait, callbacks, throttle, map/reduce. Functions:
+.IP
+cancel, cancel_all, cleanup, exit_code, filter, get_max_jobs, is_done
+is_failed, is_running, list, map, on_complete, on_fail, output, reduce
+result, run, run_async, run_parallel, run_pipeline, run_pool
+set_max_jobs, status, throttle, wait, wait_all, wait_any.
 .TP
 .B mutex
-Named mutexes: acquire, release, try_acquire, with, with_timeout, is_held,
-owner, list, release_all.
+Named cross-process mutexes: acquire/release, try_acquire, with/with_timeout, owner, list. Functions:
+.IP
+acquire, is_held, list, owner, release, release_all, try_acquire, wait
+with.
+.TP
+.B queue
+File-backed FIFO queues: push/pop, peek, size, blocking wait, to_array. Functions:
+.IP
+destroy, flush, is_empty, new, new_stack, peek, pop, pop_priority, push
+push_priority, size, to_array.
 .TP
 .B retry
-Retry with backoff: run, with_timeout, exponential.
+Retry with backoff: exponential/linear/fixed, circuit breaker, timeout, until. Functions:
+.IP
+circuit_breaker_close, circuit_breaker_open, circuit_breaker_run
+exponential, linear, run, set_default_delay, set_default_max, until
+with_timeout.
+.TP
+.B pipeline
+Composable command pipelines: create/add/pipe, parallel fan-out, error hooks. Functions:
+.IP
+batch, destroy, filter, flatten, map, new, reduce, run, skip, sort, take
+tap, to_array, unique.
 .SH DEVELOPER TOOLS
 .TP
 .B assert
-Test assertions: equals, not_equals, contains, matches, exits_0, exits_non0,
-file_exists, dir_exists, bail.
+Test assertions: equality, comparisons, file/dir checks, exit codes, counts, summary. Functions:
+.IP
+cmd_exists, contains, dir_exists, empty, eq, exits_fail, exits_ok
+failed, false, file_exists, gt, gte, lt, lte, matches, ne, not_contains
+not_empty, not_matches, not_null, null, output_contains, output_eq
+passed, report, reset, set_bail, set_verbose, skip, skipped, suite_begin
+suite_end, tap_report, test, todo, true.
 .TP
 .B cli
-CLI argument parsing: parse, flag, option, positional, usage, error.
+CLI argument parsing: commands, flags, options, positionals, help, shell completion. Functions:
+.IP
+add_arg, add_command, add_flag, add_option, complete, complete_install
+error, get_arg, get_command, get_flag, get_option, has_flag, help, init
+parse, run, usage, version.
 .TP
 .B time
-Time and date: now, format, elapsed, sleep_until, timestamp, from_epoch.
+Time and date: now/epoch, ISO/RFC3339, arithmetic, parse, format, timers, sleep. Functions:
+.IP
+add, date, day, diff, duration_human, epoch, format, hour, is_after
+is_before, iso8601, local, minute, month, now, now_ms, now_ns, parse
+rfc3339, second, sleep, sleep_ms, sub, timer_elapsed, timer_start
+timer_stop, timezone, utc, weekday, year.
 .TP
 .B crypto
-Cryptographic functions: sha256, sha512, md5, hmac, base64_encode, base64_decode,
-random_hex.
+Cryptographic helpers: sha1/sha256/bcrypt, HMAC, AES, PBKDF2, JWT decode, UUID, random. Functions:
+.IP
+base64_decode, base64_encode, bcrypt_hash, bcrypt_verify, decrypt_aes
+encrypt_aes, hash_file, hmac_sha256, jwt_decode, md5, pbkdf2
+random_bytes, random_hex, random_string, sha1, sha256, sha512, uuid
+verify_hash.
+.TP
+.B bench
+Benchmarking: time blocks, statistics (min/max/mean/median), comparisons, boot modes. Functions:
+.IP
+assert_faster, baseline, compare, report, run, stats, time_ms, time_ns
+warmup.
+.TP
+.B net
+Network diagnostics: IPs, interfaces, CIDR math, ports, DNS records, reachability. Functions:
+.IP
+build_url, cidr_contains, dns_lookup, dns_reverse, hostname, interfaces
+ip_of, is_ipv4, is_ipv6, is_reachable, mac_address, my_ip, parse_url
+ping, port_open, port_scan, public_ip, sftp_get, sftp_put
+socket_connect, socket_listen, ssh_copy, ssh_exec, traceroute
+wait_for_port, whois.
+.TP
+.B proc
+Process management: find/kill/renice, pidfiles, children, memory, monitoring, wait. Functions:
+.IP
+capture, capture_stderr, children, cpu_pct, daemonize, exit_code
+is_running, kill, kill_tree, list, lock_pid, mem_pct, parent, pid_of
+release_pid, run, run_bg, run_parallel, run_pipeline, run_retry
+run_with_timeout, signal, wait_all, wait_for.
 .SH DEVOPS
 .TP
 .B http
-HTTP client: get, post, put, delete, download, status_code, upload.
+HTTP client: get/post/put/delete/patch, download, auth, headers, retries, timeouts. Functions:
+.IP
+build_query, delete, download, get, head, patch, post, put, reset
+response_headers, set_auth, set_header, set_retry, set_timeout
+set_user_agent, status_code, upload, url_decode, url_encode.
 .TP
 .B git
-Git operations: status, branch, commit, tag, log, diff, is_clean, staged,
-unstaged.
+Git operations: status, branches, commits, tags, stashes, remotes, config, blame, log. Functions:
+.IP
+blame, branch, branches, checkout, clone, commit, commit_author
+commit_date, commit_hash, commit_msg, commit_short, config_get
+config_set, contributors, current_branch, describe, diff, diff_stat
+fetch, hook_exists, hook_install, is_clean, is_dirty, is_repo
+latest_tag, log, log_count, log_since, merge, pull, push, rebase, remote
+remotes, root, show, staged_files, stash, stash_list, stash_pop, status
+tag, tags, unstaged_files, untracked_files.
 .TP
 .B docker
-Docker operations: build, run, push, pull, images, containers, stop, rm, exec.
+Docker CLI wrapper: images, containers, build/run/exec, compose up/down/logs, volumes. Functions:
+.IP
+available, backend, build, compose_down, compose_logs, compose_ps
+compose_up, container_id, container_ip, container_status, cp, exec
+images, info, inspect, is_running, login, logout, logs, network_create
+network_list, network_rm, port, prune, ps, ps_all, pull, push, restart
+rm, rmi, run, start, stats, stop, tag, version, volume_create
+volume_list, volume_rm.
 .TP
 .B notify
-Desktop notifications: send, info, success, warn, error, available, backend.
+Desktop notifications with backend detection and fallbacks. Functions:
+.IP
+_init, available, backend, error, info, send, success, warn.
 .TP
 .B clipboard
-Clipboard: copy, paste, copy_file, clear, available, backend.
+Clipboard copy/paste with backend detection (xclip/wl-clipboard/pbcopy). Functions:
+.IP
+_init, available, backend, clear, copy, copy_file, paste.
+.TP
+.B url
+URL parsing and construction: scheme, host, port, path, query params, encode/decode. Functions:
+.IP
+build, decode, encode, get_fragment, get_host, get_path, get_port
+get_query, get_scheme, join, parse, query_encode, query_get, query_set
+validate.
+.TP
+.B spinner
+Terminal spinners: named spinners, intervals, colors, success/failure stops. Functions:
+.IP
+fail, is_running, list_styles, run_with, set_color, set_style, start
+stop, succeed, update, warn.
+.TP
+.B progress
+Progress bars: single and multi-task bars, percentages, ETAs, terminal-safe redraw. Functions:
+.IP
+bar, bytes, clear, create, done, fail, increment, set_label, set_style
+set_width, steps, update.
+.TP
+.B ui
+Terminal UI: boxes, alerts, status lines, tables, columns, interactive menus. Functions:
+.IP
+badge, banner, bold, box, clear, code_block, color, confirm, cursor_hide
+cursor_show, dim, divider, error, header, info, italic, list
+multiselect, password, print, println, progress_bar, prompt, reset
+select, spinner_start, spinner_stop, spinner_update, strike, success
+supports_color, table, terminal_height, terminal_width, underline, warn.
+.TP
+.B prompt
+Interactive prompts: ask, secrets, validation, menus, yes/no, multi-select. Functions:
+.IP
+confirm, date, file, multiselect, number, password, select, set_theme
+text.
+.TP
+.B watch
+File and directory watching: debounce, recursive dirs, callbacks, stop. Functions:
+.IP
+debounce, dir, file, list, on_change, on_create, on_delete, on_modify
+poll, stop, stop_all.
+.TP
+.B table
+Render tables: borders, alignment, colors, CSV/JSON output, width control. Functions:
+.IP
+add_header, add_row, clear, count, destroy, filter, from_csv, from_tsv
+new, render, render_csv, render_tsv, set_align, set_style, sort_by.
 .SH LOCK SUBSYSTEM
 The following functions are available without \fBab::import\fR:
-.TP
-.B ab::lock::acquire NAME [TIMEOUT] [POLL]
-.TP
-.B ab::lock::release NAME
-.TP
-.B ab::lock::is_locked NAME
-.TP
-.B ab::lock::owner NAME
-.TP
-.B ab::lock::with NAME CMD [ARGS...]
-.TP
-.B ab::lock::with_timeout NAME TIMEOUT CMD [ARGS...]
-.TP
+.IP
+.B ab::lock::acquire
+.IP
 .B ab::lock::cleanup
-.TP
+.IP
+.B ab::lock::is_locked
+.IP
 .B ab::lock::list
+.IP
+.B ab::lock::owner
+.IP
+.B ab::lock::release
+.IP
+.B ab::lock::try
+.IP
+.B ab::lock::with
+.IP
+.B ab::lock::with_timeout
 .SH IMPORT SYNTAX
 .nf
     ab::import <module>                # single module

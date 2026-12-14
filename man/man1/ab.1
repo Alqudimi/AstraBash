@@ -1,4 +1,4 @@
-.TH AB 1 "2026-05-28" "AstraBash 2.3.0" "AstraBash CLI Reference"
+.TH AB 1 "2026-12-15" "AstraBash 2.3.12" "AstraBash CLI Reference"
 .SH NAME
 ab \- AstraBash command-line interface
 .SH SYNOPSIS
@@ -12,27 +12,26 @@ AstraBash-based projects.
 .SH COMMANDS
 .SS Project Commands
 .TP
-.B ab init [\fIPROJECT_NAME\fR]
-Initialize a new AstraBash project in the current directory. Creates a starter
-script, module directory, and .gitignore.
+.B ab init \fIPROJECT_NAME\fR
+Initialize a new AstraBash project in a directory named PROJECT_NAME. Creates
+a starter script, module directory, and .gitignore. The name is required.
 .TP
 .B ab generate
-Regenerate the module discovery files (\fIgenerated/autoload.map\fR and
-\fIgenerated/manifests.cache\fR). Run this after adding, removing, or
-renaming modules.
+Alias: \fBab gen\fR. Fast-generate the module discovery files
+(\fIgenerated/autoload.map\fR and \fIgenerated/manifests.cache\fR) without
+validation. Run this after adding, removing, or renaming modules.
 .TP
 .B ab build
-Build the project (validates all modules, runs static analysis, generates
-discovery files).
+Full build: validates all modules, runs static analysis, and generates the
+discovery files.
 .TP
 .B ab bundle [\fIOUTPUT\fR]
 Create a self-contained bundle of the runtime and selected modules. Output
 defaults to \fIdist/astrabash-bundle.sh\fR.
 .SS Module Commands
 .TP
-.B ab list [\fITAG\fR]
-List all available modules. Optionally filter by tag (e.g., \fItext\fR,
-\fIasync\fR, \fIdevops\fR).
+.B ab list [\fImodules|plugins|caps\fR]
+List registered modules (default), plugins, or capabilities.
 .TP
 .B ab inspect \fIMODULE\fR
 Show detailed information about a module: version, description, exports,
@@ -44,42 +43,50 @@ Scaffold a new module with the correct file structure, load guard, and manifest.
 .B ab new plugin \fINAME\fR
 Scaffold a new plugin with lifecycle hooks and manifest.
 .TP
-.B ab search \fIQUERY\fR
-Search modules by name, description, or tags.
+.B ab search \fIPATTERN\fR
+Search functions across all modules by name/pattern (uses
+\fIgenerated/autoload.map\fR).
+.TP
+.B ab deps \fIMODULE\fR
+Alias of \fBab graph \fIMODULE\fR: print that module's dependency tree.
 .TP
 .B ab graph [\fIMODULE\fR]
-Print the dependency graph. Without MODULE, prints the full graph. With MODULE,
-prints only that module's dependency tree.
+Print the dependency graph. Without MODULE, prints the full graph.
 .SS Runtime Commands
 .TP
 .B ab version
-Print the AstraBash version string.
+Print the AstraBash version string. Aliases: \fB\-v\fR, \fB\-\-version\fR.
 .TP
 .B ab info
-Print detailed runtime information: version, shell, root directory, boot mode,
-loaded modules, active plugins.
+Print runtime version, root directory, module count, and registry stats.
 .TP
-.B ab doctor [\fI--verbose\fR]
-Run a comprehensive health check of the AstraBash installation.
+.B ab doctor
+Run a comprehensive health check of the AstraBash installation. Takes no
+flags.
 .TP
-.B ab health [\fI--verbose\fR]
-Quick runtime health check (alias for \fIab doctor\fR).
+.B ab health [\fI\-\-verbose\fR|\fB\-v\fR]
+Quick runtime health check (modules, runtime files, generated assets).
 .TP
 .B ab validate
 Validate all module manifests for correctness.
 .TP
-.B ab optimize
-Analyze the module registry and suggest optimization opportunities.
+.B ab optimize [\fI\-\-clean\fR|\fB\-\-keep-comments\fR|\fB\-\-all\fR|\fB\-\-runtime\fR]
+Analyze and optimize modules (strip comments, minimize stubs).
+.TP
+.B ab upgrade
+Regenerate all generated assets (equivalent in effect to \fBab build\fR).
 .SS Testing and Quality
 .TP
 .B ab test [\fIPATTERN\fR]
-Run tests matching PATTERN. Without a pattern, runs all tests in \fItests/\fR.
+Run tests matching PATTERN. Without a pattern, runs all tests in \fItests/\fR
+(via \fItests/runner.sh\fR).
 .TP
-.B ab lint [\fIFILE...\fR]
-Run shellcheck static analysis on the given files (or all .sh files if none).
+.B ab lint [\fIPATH\fR]
+Run shellcheck static analysis on the given file, or all module .sh files if
+no path is given.
 .TP
-.B ab bench [\fIMODULE\fR]
-Run benchmarks. Without MODULE, runs the core benchmark suite.
+.B ab bench
+Run the benchmark suite (tests/bench_core.sh + bench_advanced.sh).
 .TP
 .B ab profile \fIFILE\fR
 Run FILE with the profiler enabled and print a timing report.
@@ -88,9 +95,15 @@ Run FILE with the profiler enabled and print a timing report.
 .B ab run \fIFILE\fR [\fIARGS\fR]
 Source AstraBash and run FILE in a fully-initialized environment.
 .TP
+.B ab repl
+Start an interactive AstraBash REPL session.
+.TP
+.B ab watch-mode
+Watch source files and rebuild on change.
+.TP
 .B ab changelog [\fIN\fR]
-Show the N most recent changelog entries (default: 5). Falls back to
-\fIgit log\fR if CHANGELOG.md is not present.
+Show the N most recent commits (default: 20). Falls back to
+\fICHANGELOG.md\fR if git history is not available.
 .SH ENVIRONMENT
 .TP
 .B AB_ROOT_DIR
@@ -103,10 +116,10 @@ Boot mode for the runtime. Values: \fBfast\fR (default), \fBminimal\fR,
 .TP
 .B AB_PLUGINS_ENABLED
 Enable (\fB1\fR) or disable (\fB0\fR) plugin loading. Default: \fB1\fR.
-.TP
-.B AB_LOG_LEVEL
-Minimum log level to display. Values: \fBdebug\fR, \fBinfo\fR (default),
-\fBwarn\fR, \fBerror\fR, \fBfatal\fR.
+.PP
+Note: there is no \fBAB_LOG_LEVEL\fR environment variable. The log module is
+configured exclusively through its functions
+(\fBab::log::set_level\fR, \fBab::log::set_file\fR, \fBab::log::set_format\fR).
 .SH FILES
 .TP
 .I ~/.local/share/astrabash/
@@ -130,9 +143,6 @@ General error.
 .TP
 .B 2
 Usage error (invalid arguments or command).
-.TP
-.B 127
-Command not found (e.g., \fBab\fR binary not in PATH).
 .SH EXAMPLES
 List all available modules:
 .PP
@@ -149,7 +159,7 @@ Inspect the task module:
 Run health diagnostics:
 .PP
 .nf
-    ab doctor --verbose
+    ab doctor
 .fi
 .PP
 Create a new module named "cache":
@@ -158,10 +168,10 @@ Create a new module named "cache":
     ab new module cache
 .fi
 .PP
-Run benchmarks for the str module:
+Run benchmarks:
 .PP
 .nf
-    ab bench str
+    ab bench
 .fi
 .PP
 Profile a script:
@@ -169,8 +179,15 @@ Profile a script:
 .nf
     ab profile ./my-script.sh
 .fi
+.PP
+Start the interactive REPL:
+.PP
+.nf
+    ab repl
+.fi
 .SH SEE ALSO
 .BR astrabash (7),
+.BR astrabash-modules (7),
 .BR bash (1),
 .BR zsh (1),
 .BR shellcheck (1)

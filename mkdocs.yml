@@ -207,6 +207,8 @@ nav:
       - validate بالعربية: api/modules/validate.ar.md
       - str بالعربية: api/modules/str.ar.md
       - time بالعربية: api/modules/time.ar.md
+      - schema بالعربية: api/modules/schema.ar.md
+      - log بالعربية: api/modules/log.ar.md
   - Architecture:
     - Overview: architecture/overview.md
     - Boot Sequence: runtime/boot-sequence.md
