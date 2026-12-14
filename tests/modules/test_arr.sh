@@ -169,6 +169,79 @@ _MAP_ARR=(a b)
 ab::arr::map _MAP_ARR _ab_boom 2>/dev/null || _map_call_rc=$?
 _t_eq "map: caller survives plain call under set -e" "3" "${_map_call_rc}"
 
+_t_hdr "array-name injection gates (2.3.11 regression)"
+# 2.3.10 and earlier interpolated the array NAME into eval strings unguarded.
+# Canary-confirmed on the read path: ab::arr::first 'evil[$(touch f)]' ran the
+# command substitution. Every public entry point now gates names to a strict
+# shell identifier: WARN on stderr + rc=1, and NOTHING executes.
+_ARR_CANARY="$(mktemp -d /tmp/test_arr_canary.XXXXXX)"
+_ab_canary_clear() { rm -f "${_ARR_CANARY}/pwned"; }
+_ab_canary_hit() { [[ -f "${_ARR_CANARY}/pwned" ]]; }
+
+# Name-only eval read paths (query family).
+_ab_canary_clear
+_rc=0; ab::arr::count 'evil[$(touch pwned)]' 2>/dev/null || _rc=$?
+_ab_canary_hit && _t_fail "count: injection blocked" "no canary" "canary exists" || _t_ok "count: injection blocked"
+_t_eq "count: gate rc=1 with WARN" "1" "${_rc}"
+ab::arr::first 'evil[$(touch pwned)]' >/dev/null 2>&1 && true || true
+_ab_canary_hit && _t_fail "first: injection blocked" "no canary" "canary exists" || _t_ok "first: injection blocked"
+_ab_canary_clear
+ab::arr::last 'x[$(touch pwned)]' >/dev/null 2>&1 || true
+_ab_canary_hit && _t_fail "last: injection blocked" "no canary" "canary exists" || _t_ok "last: injection blocked"
+
+# Mutation paths.
+_ab_canary_clear
+ab::arr::push 'evil[$(touch pwned)]' v >/dev/null 2>&1 || true
+_ab_canary_hit && _t_fail "push: injection blocked" "no canary" "canary exists" || _t_ok "push: injection blocked"
+_ab_canary_clear
+ab::arr::pop "x'; touch pwned; '" >/dev/null 2>&1 || true
+_ab_canary_hit && _t_fail "pop: quote breakout blocked" "no canary" "canary exists" || _t_ok "pop: quote breakout blocked"
+
+# Value of contains is data, never code.
+_ab_canary_clear
+MYGATE=(a b)
+ab::arr::contains MYGATE 'b"; touch pwned; "x' >/dev/null 2>&1 || true
+_ab_canary_hit && _t_fail "contains: hostile value stays data" "no canary" "canary exists" || _t_ok "contains: hostile value stays data"
+_t_true "contains: normal value still hits" ab::arr::contains MYGATE b
+
+# Set ops and functional gates.
+_ab_canary_clear
+ab::arr::union 'bad[$(touch pwned)]' MYGATE OUT 2>/dev/null || true
+_ab_canary_hit && _t_fail "union: injection blocked" "no canary" "canary exists" || _t_ok "union: injection blocked"
+_ab_canary_clear
+ab::arr::map 'bad[$(touch pwned)]' _ab_double 2>/dev/null || true
+_ab_canary_hit && _t_fail "map: injection blocked" "no canary" "canary exists" || _t_ok "map: injection blocked"
+_ab_canary_clear
+ab::arr::join 'bad[$(touch pwned)]' , 2>/dev/null || true
+_ab_canary_hit && _t_fail "join: injection blocked" "no canary" "canary exists" || _t_ok "join: injection blocked"
+_ab_canary_clear
+ab::arr::sort 'bad[$(touch pwned)]' 2>/dev/null || true
+_ab_canary_hit && _t_fail "sort: injection blocked" "no canary" "canary exists" || _t_ok "sort: injection blocked"
+rm -rf "${_ARR_CANARY}"
+
+# Clean-failure contract: weird names warn + rc=1 instead of "bad substitution".
+_rc=0; ab::arr::reverse 'not an array' 2>/dev/null || _rc=$?
+_t_eq "reverse: dotted name rejected rc=1" "1" "${_rc}"
+_rc=0; ab::arr::chunk MYGATE 0 >/dev/null 2>&1 || _rc=$?
+_t_eq "chunk: size=0 rejected (was infinite loop)" "1" "${_rc}"
+_rc=0; ab::arr::chunk MYGATE garbage >/dev/null 2>&1 || _rc=$?
+_t_eq "chunk: non-integer size rejected rc=1" "1" "${_rc}"
+_rc=0; ab::arr::slice MYGATE garbage >/dev/null 2>&1 || _rc=$?
+_t_eq "slice: non-integer start rejected rc=1" "1" "${_rc}"
+_rc=0; ab::arr::splice MYGATE garbage 1 >/dev/null 2>&1 || _rc=$?
+_t_eq "splice: non-integer start rejected rc=1" "1" "${_rc}"
+
+# Legitimate names and integers still work end to end.
+WORK=(c a b)
+ab::arr::sort WORK
+_t_eq "sort: normal name still works" "a,b,c" "$(ab::arr::join WORK ,)"
+_t_eq "slice: negative start still works" "b,c" "$(ab::arr::slice WORK -2 | tr '\n' ',' | sed 's/,$//')"
+_t_eq "slice: negative start with length" "b" "$(ab::arr::slice WORK -2 1)"
+_t_eq "slice: positive start unchanged" "a,b" "$(ab::arr::slice WORK 0 2 | tr '\n' ',' | sed 's/,$//')"
+_rc=0; ab::arr::slice WORK 0 -1 >/dev/null 2>&1 || _rc=$?
+_t_eq "slice: negative length rejected rc=1" "1" "${_rc}"
+_t_eq "chunk: positive size works" "a b c" "$(ab::arr::chunk WORK 2 | tr '\n' ' ' | tr -s ' ' | sed 's/ *$//')"
+
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

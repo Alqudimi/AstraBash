@@ -3,7 +3,8 @@
 # AstraBash Module: arr — Array Operations
 # =============================================================================
 # All operations use pure bash — no external tools needed.
-# Functions operate on named arrays via eval (safe, validated inputs only).
+# Functions operate on named arrays via eval — every array-name argument is
+# gated to a strict shell identifier before any eval (see _ab_arr_gate).
 # ---------------------------------------------------------------------------
 # USAGE NOTE: Most functions take array NAMES (not values) for in-place ops.
 #   ab::arr::push  MY_ARR "value"
@@ -15,20 +16,62 @@
 readonly _AB_MOD_ARR_LOADED=1
 
 # ---------------------------------------------------------------------------
+# Internal: strict shell-identifier gate for array-name arguments.
+#
+# Array names are interpolated into eval strings for both read and write
+# access — a name containing $(...), backticks, quotes or brackets executes
+# arbitrary code. Canary-confirmed 2026-12-15 on the read path:
+#   ab::arr::first 'evil[$(touch canary)]'  → command substitution ran
+# (same class as the schema field-name injection fixed in 2.3.10 and the
+# queue::to_array gate in 2.3.6 — arr was the remaining unguarded module).
+# Contract on rejection: loud WARN on stderr + rc=1, clean failure instead
+# of a cryptic "bad substitution" abort that kills callers under set -e.
+# ---------------------------------------------------------------------------
+_ab_arr_gate() {
+  local _n
+  for _n in "$@"; do
+    if [[ ! "${_n}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      printf '[arr] WARN: rejected unsafe array name: %s\n' "${_n}" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+
+# Internal: integer gate for subscript arguments passed into eval strings
+# (slice start/length, splice start/count). Non-integer input previously
+# died as "bad substitution" under set -e.
+_ab_arr_gate_int() {
+  local _v="$1" _what="$2"
+  if [[ ! "${_v}" =~ ^-?[0-9]+$ ]]; then
+    printf '[arr] WARN: %s must be an integer, got: %s\n' "${_what}" "${_v}" >&2
+    return 1
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------------------
 # Query
 # ---------------------------------------------------------------------------
 
 ab::arr::contains() {
   local arr_name="$1" value="$2"
-  local item
-  eval "for item in \"\${${arr_name}[@]:-}\"; do
-    [[ \"\${item}\" == \"${value}\" ]] && return 0
-  done"
+  _ab_arr_gate "${arr_name}" || return 1
+  # The VALUE is never interpolated into code: the old eval spliced `${value}`
+  # straight into a [[ ]] expression inside the eval string. Elements are
+  # extracted via a name-only eval and compared in plain bash, so both the
+  # name and the value are pure data at comparison time.
+  local _arr=() item
+  eval "local _arr=(\"\${${arr_name}[@]:-}\")"
+  for item in "${_arr[@]:-}"; do
+    [[ "${item}" == "${value}" ]] && return 0
+  done
   return 1
 }
 
 ab::arr::index_of() {
   local arr_name="$1" value="$2" i=0
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _len=\${#${arr_name}[@]}"
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local item
@@ -43,14 +86,17 @@ ab::arr::index_of() {
 }
 
 ab::arr::count() {
+  _ab_arr_gate "${1}" || return 1
   eval "printf '%d' \"\${#${1}[@]}\""
 }
 
 ab::arr::first() {
+  _ab_arr_gate "${1}" || return 1
   eval "printf '%s' \"\${${1}[0]}\""
 }
 
 ab::arr::last() {
+  _ab_arr_gate "${1}" || return 1
   eval "local _n=\${#${1}[@]}; printf '%s' \"\${${1}[\$((_n-1))]}\""
 }
 
@@ -59,10 +105,12 @@ ab::arr::last() {
 # ---------------------------------------------------------------------------
 
 ab::arr::push() {
+  _ab_arr_gate "${1}" || return 1
   eval "${1}+=(\"\$2\")"
 }
 
 ab::arr::pop() {
+  _ab_arr_gate "${1}" || return 1
   local _ab_pop_n
   eval "_ab_pop_n=\${#${1}[@]}"
   if ((_ab_pop_n > 0)); then
@@ -72,15 +120,18 @@ ab::arr::pop() {
 }
 
 ab::arr::shift() {
+  _ab_arr_gate "${1}" || return 1
   eval "${1}=(\"\${${1}[@]:1}\")"
 }
 
 ab::arr::unshift() {
+  _ab_arr_gate "${1}" || return 1
   eval "${1}=(\"\$2\" \"\${${1}[@]:-}\")"
 }
 
 ab::arr::reverse() {
   local arr_name="$1"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local reversed=() i
   for ((i = ${#_arr[@]} - 1; i >= 0; i--)); do
@@ -91,6 +142,7 @@ ab::arr::reverse() {
 
 ab::arr::unique() {
   local arr_name="$1"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local seen=() item found
   for item in "${_arr[@]}"; do
@@ -108,6 +160,7 @@ ab::arr::flatten() {
   # Flatten space-separated elements that might themselves contain spaces
   # (shallow 1-level flatten of string elements)
   local arr_name="$1"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local flat=() elem
   for elem in "${_arr[@]:-}"; do
@@ -125,15 +178,30 @@ ab::arr::flatten() {
 
 ab::arr::slice() {
   local arr_name="$1" start="${2:-0}" length="${3:-}"
+  _ab_arr_gate "${arr_name}" || return 1
+  _ab_arr_gate_int "${start}" "slice start" || return 1
+  # Negative length is impossible on bash arrays ("substring expression < 0").
   if [[ -n "${length}" ]]; then
-    eval "printf '%s\n' \"\${${arr_name}[@]:${start}:${length}}\""
+    if [[ ! "${length}" =~ ^[0-9]+$ ]]; then
+      printf '[arr] WARN: slice length must be a non-negative integer, got: %s\n' "${length}" >&2
+      return 1
+    fi
+  fi
+  if [[ -n "${length}" ]]; then
+    # The space after the colon is REQUIRED for negative starts: without it
+    # `[@]:-2` parses as the :- default operator and silently returns the
+    # WHOLE array (canary 2026-12-15: slice WORK -2 gave all elements).
+    eval "printf '%s\n' \"\${${arr_name}[@]: ${start}:${length}}\""
   else
-    eval "printf '%s\n' \"\${${arr_name}[@]:${start}}\""
+    eval "printf '%s\n' \"\${${arr_name}[@]: ${start}}\""
   fi
 }
 
 ab::arr::splice() {
   local arr_name="$1" start="$2" delete_count="$3"
+  _ab_arr_gate "${arr_name}" || return 1
+  _ab_arr_gate_int "${start}" "splice start" || return 1
+  _ab_arr_gate_int "${delete_count}" "splice delete_count" || return 1
   shift 3
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local before=("${_arr[@]:0:${start}}")
@@ -147,6 +215,7 @@ ab::arr::splice() {
 
 ab::arr::sort() {
   local arr_name="$1"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _len=\${#${arr_name}[@]}"
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local sorted=() line
@@ -172,6 +241,7 @@ ab::arr::sort() {
 
 ab::arr::sort_desc() {
   local arr_name="$1"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _len=\${#${arr_name}[@]}"
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local sorted=() line
@@ -195,6 +265,7 @@ ab::arr::sort_desc() {
 # key function; elements are compared as whole strings/numbers.
 ab::arr::sort_by() {
   local arr_name="$1" mode="${2:-alpha}"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _len=\${#${arr_name}[@]}"
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local sorted=() line
@@ -237,6 +308,7 @@ ab::arr::sort_by() {
 
 ab::arr::join() {
   local arr_name="$1" delim="${2:-,}"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local result="" item first=1
   for item in "${_arr[@]:-}"; do
@@ -250,6 +322,7 @@ ab::arr::join() {
 
 ab::arr::split() {
   local input="$1" delim="${2:- }" arr_name="$3"
+  _ab_arr_gate "${arr_name}" || return 1
   local items=()
   # read -ra splits the line on IFS into real fields. The old
   # while-read loop produced ONE element per LINE — for single-line
@@ -270,6 +343,7 @@ ab::arr::split() {
 # Usage: ab::arr::filter ARRAY_NAME FUNC [RESULT_ARRAY_NAME]
 ab::arr::filter() {
   local arr_name="$1" func="$2" result_name="${3:-${1}}"
+  _ab_arr_gate "${arr_name}" "${result_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local result=() item
   for item in "${_arr[@]:-}"; do
@@ -282,6 +356,7 @@ ab::arr::filter() {
 # Usage: ab::arr::map ARRAY_NAME FUNC [RESULT_ARRAY_NAME]
 ab::arr::map() {
   local arr_name="$1" func="$2" result_name="${3:-${1}}"
+  _ab_arr_gate "${arr_name}" "${result_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local result=() item mapped
   for item in "${_arr[@]:-}"; do
@@ -308,6 +383,7 @@ ab::arr::map() {
 # Usage: ab::arr::reduce ARRAY_NAME FUNC INITIAL
 ab::arr::reduce() {
   local arr_name="$1" func="$2" acc="$3"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local item
   for item in "${_arr[@]:-}"; do
@@ -326,6 +402,7 @@ ab::arr::reduce() {
 
 ab::arr::find() {
   local arr_name="$1" func="$2"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local item
   for item in "${_arr[@]:-}"; do
@@ -339,6 +416,7 @@ ab::arr::find() {
 
 ab::arr::every() {
   local arr_name="$1" func="$2"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local item
   for item in "${_arr[@]:-}"; do
@@ -349,6 +427,7 @@ ab::arr::every() {
 
 ab::arr::some() {
   local arr_name="$1" func="$2"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local item
   for item in "${_arr[@]:-}"; do
@@ -363,6 +442,7 @@ ab::arr::some() {
 
 ab::arr::intersect() {
   local a_name="$1" b_name="$2" result_name="$3"
+  _ab_arr_gate "${a_name}" "${b_name}" "${result_name}" || return 1
   eval "local _a=(\"\${${a_name}[@]:-}\")"
   eval "local _b=(\"\${${b_name}[@]:-}\")"
   local result=() item
@@ -377,6 +457,7 @@ ab::arr::intersect() {
 
 ab::arr::union() {
   local a_name="$1" b_name="$2" result_name="$3"
+  _ab_arr_gate "${a_name}" "${b_name}" "${result_name}" || return 1
   eval "local _merged=(\"\${${a_name}[@]:-}\" \"\${${b_name}[@]:-}\")"
   local result_name_tmp="${result_name}"
   eval "${result_name}=(\"\${_merged[@]:-}\")"
@@ -385,6 +466,7 @@ ab::arr::union() {
 
 ab::arr::diff() {
   local a_name="$1" b_name="$2" result_name="$3"
+  _ab_arr_gate "${a_name}" "${b_name}" "${result_name}" || return 1
   eval "local _a=(\"\${${a_name}[@]:-}\")"
   eval "local _b=(\"\${${b_name}[@]:-}\")"
   local result=() item found
@@ -403,6 +485,14 @@ ab::arr::diff() {
 
 ab::arr::chunk() {
   local arr_name="$1" size="$2"
+  _ab_arr_gate "${arr_name}" || return 1
+  # size=0 made `i += 0` loop forever; a non-integer size died with an
+  # arithmetic error under set -e. Clean rc=1 contract (same shape as
+  # ui::progress_bar total<=0 in 2.3.10).
+  if [[ ! "${size}" =~ ^[0-9]+$ ]] || ((size <= 0)); then
+    printf '[arr] WARN: chunk size must be a positive integer, got: %s\n' "${size}" >&2
+    return 1
+  fi
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local i
   for ((i = 0; i < ${#_arr[@]}; i += size)); do
@@ -413,6 +503,7 @@ ab::arr::chunk() {
 
 ab::arr::shuffle() {
   local arr_name="$1"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _arr=(\"\${${arr_name}[@]:-}\")"
   local i j tmp
   for ((i = ${#_arr[@]} - 1; i > 0; i--)); do
@@ -426,6 +517,7 @@ ab::arr::shuffle() {
 
 ab::arr::random() {
   local arr_name="$1"
+  _ab_arr_gate "${arr_name}" || return 1
   eval "local _len=\${#${arr_name}[@]}"
   # An empty array made $((RANDOM % 0)) divide by zero and abort the
   # caller under set -e — fail clean instead.
@@ -439,6 +531,7 @@ ab::arr::random() {
 
 ab::arr::zip() {
   local a_name="$1" b_name="$2"
+  _ab_arr_gate "${a_name}" "${b_name}" || return 1
   eval "local _a=(\"\${${a_name}[@]:-}\")"
   eval "local _b=(\"\${${b_name}[@]:-}\")"
   local min=$((${#_a[@]} < ${#_b[@]} ? ${#_a[@]} : ${#_b[@]}))

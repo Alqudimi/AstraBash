@@ -13,6 +13,17 @@ ab::import arr
 > substitution** — `sorted=($(ab::arr::sort A))` runs in a subshell and
 > discards the mutation; call `ab::arr::sort A` directly instead.
 
+> **Security contract (v2.3.11).** Every public function below takes an
+> *array variable NAME* that is expanded inside an `eval` string. Names are
+> gated to strict shell identifiers `^[A-Za-z_][A-Za-z0-9_]*$` — a name
+> containing `$()`, backticks, quotes or brackets previously executed
+> arbitrary commands (canary-confirmed; fixed 2026-12-15). A rejected name
+> prints `[arr] WARN: rejected unsafe array name: …` to stderr and returns
+> rc=1 without touching anything. Subscript arguments (`slice` start/length,
+> `splice` start/count, `chunk` size) must be integers — `chunk` size must
+> be ≥ 1 (size 0 previously looped forever); `slice` accepts negative
+> starts (counting from the end) but rejects negative lengths.
+
 ---
 
 ## Query
