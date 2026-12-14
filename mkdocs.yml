@@ -222,6 +222,7 @@ nav:
     - Creating Modules: module-system/creating-modules.md
     - Creating Plugins: plugin-system/creating-plugins.md
     - Testing Guide: testing/guide.md
+    - Repository CI Gates: ci-cd/repo-gates.md
     - Documentation: contributor-guide/documentation.md
     - Contributing: contributor-guide/index.md
   - Cookbook:
