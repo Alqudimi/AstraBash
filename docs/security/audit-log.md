@@ -271,10 +271,54 @@ was confirmed with executable canaries before fixing.
   `mkdir`/`cp` ran unguarded under `set -e`. Fix: clean rc=1 with a
   typed `ERR_FILE_NOT_WRITABLE` error; the timestamp read is rescued.
 
+## FIXED (follow-up round, 2026-12-15 — Audit 5, scope: regression review of 2.3.10 + trailing `[[ ]] &&` sweep)
+
+The scheduled test run (flakiness probe: 5×5 rounds of
+`runtime/test_lock.sh`, `runtime/test_kernel.sh`, `integration/test_stress.sh`
+— zero variance) reviewed the 2.3.10 hardening commit and found the same
+injection class still alive in a sibling module, then swept the whole tree
+for the trailing-`[[ ]] &&` pattern mechanically (`scan_trailing_and.py`:
+250 sites, 18 on function exit paths, 8 real).
+
+- **Command execution through `ab::arr` array-name arguments (critical,
+  canary-confirmed).** `arr` was the one module from the name-eval family
+  (queue 2.3.6, json 2.3.8, schema/ui 2.3.10) that never got gates. The
+  read path executed command substitutions: `ab::arr::first
+  'evil[$(touch canary)]'` created the canary on bash 5.2; the mutation
+  path is parser-blocked on 5.2 but unsafe on older bash. All 32 public
+  entry points now share `_ab_arr_gate` (`^[A-Za-z_][A-Za-z0-9_]*$`, WARN +
+  rc=1); `contains` additionally stopped splicing its VALUE into the eval
+  (elements extracted name-only, compared as data). 23 canary regression
+  assertions in `tests/modules/test_arr.sh`.
+- **`ab::ini::to_json` emitted invalid JSON for backslash/newline/tab/
+  control-char values (high).** Only `"` was escaped — `C:\path` emitted
+  `\p` and raw newlines broke every parser. `_ab_ini_json_escape` doubles
+  backslashes first, then quotes, walks control chars to `\n`/`\t`/`\r`/
+  `\uXXXX`; sections and keys escaped too. Verified by round-tripping
+  hostile values through `ab::json::validate` / `ab::json::get` (8 new
+  assertions).
+- **Trailing `[[ ]] &&` on the exit path of 8 functions returned 1 in
+  normal states and killed bare `set -e` callers.** Fixed: `dotenv::list`
+  (stray last line), `file::delete` (missing path — rm -f is idempotent),
+  `path::split` (trailing/double slash), `store::list_stores`,
+  `_ab_watch_dir_delta` (last path unmodified), `events::history` (empty
+  ring slot), `registry::list_loaded` (ts=0 entry), `cli::complete` (no
+  match). Explicit `return 0` + child-shell bare-call regression tests.
+  Left untouched by design: rc-as-boolean predicates
+  (`validate::is_port` / `is_cidr`, `os::is_wsl` / `is_docker` /
+  `is_container`, `sys::is_wsl`) and sites already ending in `|| true`.
+- **`ab::arr::slice` returned the whole array for negative starts**
+  (`[@]:-2` is the `:-` default operator, not an offset) — offset now
+  space-separated, negative lengths rejected (impossible on bash arrays);
+  `ab::arr::chunk` size 0 (infinite loop) and non-integer sizes rejected.
+
 ## Recommendations (next runs)
 
-1. Migrate the remaining array-name evals (`arr`, `schema`, `ui`, `queue`) to
-   namerefs (`local -n`) where bash ≥ 4.3 semantics suffice.
+1. ~~Migrate the remaining array-name evals (`arr`, `schema`, `ui`, `queue`)
+   to namerefs (`local -n`) where bash ≥ 4.3 semantics suffice.~~ — gated
+   with strict-identifier checks everywhere (queue 2.3.6, json 2.3.8,
+   schema/ui 2.3.10, arr 2.3.11); the nameref migration remains the
+   structural end-state.
 2. ~~Validate `ab::compat::assoc_count NAME VAR`~~ — DONE 2026-12-12 (see
    FIXED above); the same `_safe_name`/`_safe_key` gates now cover the
    fallback paths of all `assoc_*` helpers.

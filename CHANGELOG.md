@@ -6,6 +6,60 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.11] — 2026-12-15
+
+### Security
+- **Command execution through `ab::arr` array-name arguments (critical,
+  canary-confirmed).** The arr module was the last unguarded consumer of
+  caller-controlled eval strings: every public function interpolated the
+  array NAME (and, in `contains`, the VALUE) into `eval`. The read path
+  executed command substitutions — `ab::arr::first 'evil[$(touch canary)]'`
+  created the canary file on bash 5.2. All 32 public entry points now gate
+  array names to `^[A-Za-z_][A-Za-z0-9_]*$` (shared `_ab_arr_gate`: loud
+  WARN on stderr + clean rc=1, same contract as the 2.3.6 queue::to_array
+  and 2.3.10 schema/ui gates). `ab::arr::contains` was rewritten so the
+  VALUE is never spliced into code at all — elements are extracted via a
+  name-only eval and compared as plain data. 23 new regression assertions
+  with canary files (arr 43 → 66).
+- **`ab::ini::to_json` emitted invalid JSON for backslash, newline, tab and
+  control-character values (high).** Only double quotes were escaped: a
+  value like `C:\path` produced `\p` (which JSON decodes as an escape) and
+  values with raw newlines broke every parser. New `_ab_ini_json_escape`
+  doubles backslashes FIRST (order matters), then quotes, and walks
+  control characters to `\n` / `\t` / `\r` / `\uXXXX` — output now
+  round-trips through `ab::json::validate` and `ab::json::get`. Section
+  names and keys are escaped too. 8 new assertions (ini 23 → 31).
+
+### Fixed
+- **Trailing `[[ ]] &&` on the function exit path returned 1 in 8 list/
+  cleanup functions, killing bare callers under `set -e`** (mechanical
+  sweep with `scan_trailing_and.py`: 250 sites, 18 on exit paths, 10 of
+  them false positives — `|| true` suffixes and rc-as-boolean predicates
+  like `validate::is_port` / `os::is_docker` were left untouched):
+  - `ab::dotenv::list` — a stray last line without `=` returned 1
+  - `ab::file::delete` — deleting a missing path returned 1 (rm -f is
+    idempotent success by contract)
+  - `ab::path::split` — a trailing or double slash (empty last part)
+    returned 1
+  - `ab::store::list_stores` — a dir removed between glob and check
+  - `_ab_watch_dir_delta` — the last compared path unmodified
+  - `ab::events::history` — an empty ring slot
+  - `ab::registry::list_loaded` — a registered module with ts=0
+  - `ab::cli::complete` — no completion candidate matched
+  Each ends with an explicit `return 0` now. Regression tests reproduce
+  the bare-call-under-set -e scenario in child shells (new suite
+  tests/runtime/test_registry.sh — 70 test files total).
+- **`ab::arr::slice` silently returned the WHOLE array for negative starts.**
+  `[@]:-2` parses as the `:-` default operator; the offset now gets the
+  required space after the colon (`[@]: -2`), negative starts work, and
+  negative lengths — impossible on bash arrays ("substring expression < 0")
+  — are rejected with a clean WARN + rc=1 instead of an abort.
+- **`ab::arr::chunk` with size 0 looped forever** (`i += 0`); a
+  non-integer size died with an arithmetic error under set -e. Both are now
+  rejected with WARN + rc=1 (same contract as ui::progress_bar total<=0).
+
+---
+
 ## [2.3.10] — 2026-12-14
 
 ### Security
