@@ -91,6 +91,10 @@ _ab_watch_dir_delta() {
       n="$(printf '%s\n' "${new}" | awk -v p="${p}" '$1 == p { print; exit }')"
       [[ -n "${o}" && -n "${n}" && "${o}" != "${n}" ]] && printf 'MODIFY %s\n' "${p}"
     done
+  # Explicit rc=0: the last compared path is usually unmodified, and the
+  # trailing [[ ]] && printf made the whole pipeline return 1 — killing bare
+  # callers under set -e (scan_trailing_and 2026-12-15).
+  return 0
 }
 
 # ---------------------------------------------------------------------------

@@ -112,6 +112,18 @@ _t_hdr "Async emit (fire and forget)"
 _t_true "emit_async is callable" ab::events::emit_async "ASYNC_EVENT"
 _t_true "wait_for API exists" ab::compat::function_exists "ab::events::wait_for"
 
+# ---------------------------------------------------------------------------
+# set -e bare-call contract (2.3.11 regression): history() ends rc=0 even
+# when the last ring slot is empty (trailing [[ ]] && printf made rc=1).
+# ---------------------------------------------------------------------------
+_bare_rc=0
+bash -c 'set -euo pipefail
+  cd '"${AB_ROOT_DIR}"'
+  AB_BOOT_MODE=minimal source astrabash.sh >/dev/null 2>&1 || true
+  source runtime/events.sh
+  ab::events::history >/dev/null || exit 99' || _bare_rc=$?
+[[ "${_bare_rc}" == "0" ]] && _t_ok "events::history: empty ring rc=0 (was rc=1)" || _t_fail "events::history rc" "0" "${_bare_rc}"
+
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

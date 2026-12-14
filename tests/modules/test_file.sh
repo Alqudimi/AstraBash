@@ -178,6 +178,18 @@ _lock_pid_written="$(cat "${_lock_target}.lock" 2>/dev/null || printf '')"
 rm -f "${_lock_target}.lock"
 
 # ---------------------------------------------------------------------------
+# set -e bare-call contract (2.3.11 regression): delete() on a missing path
+# is idempotent success (rm -f semantics) — must NOT return 1.
+# ---------------------------------------------------------------------------
+_bare_rc=0
+bash -c 'set -euo pipefail
+  AB_ROOT='"${AB_ROOT_DIR}"'
+  AB_BOOT_MODE=minimal source "${AB_ROOT}/astrabash.sh" >/dev/null 2>&1 || true
+  source "${AB_ROOT}/modules/file/file.sh"
+  ab::file::delete /tmp/definitely_missing_2dot3dot11 || exit 99' || _bare_rc=$?
+[[ "${_bare_rc}" == "0" ]] && _t_ok "file::delete: missing path rc=0 (was rc=1)" || _t_fail "file::delete: missing path rc" "0" "${_bare_rc}"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

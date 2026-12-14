@@ -139,6 +139,9 @@ ab::registry::list_loaded() {
     ts="$(ab::compat::assoc_get _AB_REG_LOADED "${id}")"
     [[ "${ts}" != "0" ]] && printf '%s\n' "${id}"
   done
+  # Explicit rc=0: a module registered with ts=0 made the loop return 1 —
+  # killing bare callers under set -e (scan_trailing_and 2026-12-15).
+  return 0
 }
 
 # ---------------------------------------------------------------------------

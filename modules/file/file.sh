@@ -67,7 +67,13 @@ ab::file::move() {
 
 ab::file::delete() {
   local path="$1"
-  [[ -f "${path}" ]] && rm -f "${path}"
+  # Explicit if: the trailing `[[ -f ]] && rm -f` returned 1 for a missing
+  # path — but rm -f semantics are idempotent success, and the rc=1 killed
+  # bare callers under set -e (scan_trailing_and 2026-12-15).
+  if [[ -f "${path}" ]]; then
+    rm -f "${path}"
+  fi
+  return 0
 }
 
 # ---------------------------------------------------------------------------

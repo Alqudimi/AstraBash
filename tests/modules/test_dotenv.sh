@@ -149,6 +149,20 @@ rm -rf /tmp/dotenv_ro_dir'; echo $? )"
 _dot_rc="$( _ab_dotenv_sete 'ab::dotenv::diff /nonexistent_a.env /nonexistent_b.env || true'; echo $? )"
 [[ "${_dot_rc}" == "0" ]] && _ok "diff: missing file returns rc=1 instead of aborting" || _fail "diff: missing file aborted (rc=${_dot_rc})"
 
+# ---------------------------------------------------------------------------
+# set -e bare-call contract: list() with a stray last line must not return 1
+# (2.3.11 regression — trailing [[ ]] && printf made the loop rc=1)
+# ---------------------------------------------------------------------------
+_bare_rc=0
+bash -c 'set -euo pipefail
+  AB_ROOT='"${AB_ROOT_DIR}"'
+  AB_BOOT_MODE=minimal source "${AB_ROOT}/astrabash.sh" >/dev/null 2>&1 || true
+  source "${AB_ROOT}/modules/dotenv/dotenv.sh"
+  printf "A=1\n# comment\ngarbage\n" > /tmp/test_dotenv_garbage.$$.env
+  ab::dotenv::list /tmp/test_dotenv_garbage.$$.env >/dev/null || exit 99
+  rm -f /tmp/test_dotenv_garbage.$$.env' || _bare_rc=$?
+[[ "${_bare_rc}" == "0" ]] && _ok "list: garbage line rc=0 (was rc=1)" || _fail "list: garbage line rc=${_bare_rc} (want 0)"
+
 # Cleanup
 rm -f "${_ENV_TMP}"
 

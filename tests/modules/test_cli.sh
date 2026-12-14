@@ -143,6 +143,19 @@ ERR_OUT="$(ab::cli::error "something went wrong" 2>&1 || true)"
 [[ "${ERR_OUT,,}" == *"went wrong"* ]] && _t_ok "error: contains message" || _t_fail "error: contains message" "contains 'went wrong'" "not found in: ${ERR_OUT:0:60}"
 
 # ---------------------------------------------------------------------------
+# set -e bare-call contract (2.3.11 regression): complete() with NO matching
+# candidate must end rc=0 (empty COMPREPLY + rc=1 killed bare callers).
+# ---------------------------------------------------------------------------
+_bare_rc=0
+bash -c 'set -euo pipefail
+  AB_ROOT='"${AB_ROOT_DIR}"'
+  AB_BOOT_MODE=minimal source "${AB_ROOT}/astrabash.sh" >/dev/null 2>&1 || true
+  source "${AB_ROOT}/modules/cli/cli.sh"
+  COMP_WORDS=(ab "zzz"); COMP_CWORD=1
+  ab::cli::complete || exit 99' || _bare_rc=$?
+[[ "${_bare_rc}" == "0" ]] && _t_ok "cli::complete: no match rc=0 (was rc=1)" || _t_fail "cli::complete: no match rc" "0" "${_bare_rc}"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

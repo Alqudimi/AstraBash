@@ -370,6 +370,10 @@ ab::path::split() {
   for p in "${parts[@]}"; do
     [[ -n "${p}" ]] && printf '%s\n' "${p}"
   done
+  # Explicit rc=0: a trailing/double slash yields an empty last part, and
+  # the trailing [[ ]] && printf made the whole function return 1 — killing
+  # bare callers under set -e (scan_trailing_and 2026-12-15).
+  return 0
 }
 
 # ---------------------------------------------------------------------------

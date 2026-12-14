@@ -91,5 +91,22 @@ _t_false "stop_all: wid3 gone" grep -q "${WID3}" <<<"${list_after}"
 _t_false "stop_all: wid4 gone" grep -q "${WID4}" <<<"${list_after}"
 _t_ok "stop_all: completed"
 
+# ---------------------------------------------------------------------------
+# set -e bare-call contract (2.3.11 regression): the snapshot-delta helper
+# ends rc=0 even when the LAST compared path is unmodified (the trailing
+# [[ ]] && printf made it return 1 and the while was the function's exit).
+# ---------------------------------------------------------------------------
+_bare_rc=0
+bash -c 'set -euo pipefail
+  AB_ROOT='"${AB_ROOT_DIR}"'
+  AB_BOOT_MODE=minimal source "${AB_ROOT}/astrabash.sh" >/dev/null 2>&1 || true
+  source "${AB_ROOT}/modules/watch/watch.sh"
+  OLD="file1 100 10
+file2 200 20"
+  NEW="file1 100 10
+file2 200 20"
+  _ab_watch_dir_delta "${OLD}" "${NEW}" >/dev/null || exit 99' || _bare_rc=$?
+[[ "${_bare_rc}" == "0" ]] && _t_ok "watch: delta with no changes rc=0 (was rc=1)" || _t_fail "watch: delta rc" "0" "${_bare_rc}"
+
 printf '\n  Passed: %d  Failed: %d\n\n' "${TESTS_PASSED}" "${TESTS_FAILED}"
 exit "$((TESTS_FAILED > 0 ? 1 : 0))"

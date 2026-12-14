@@ -381,6 +381,9 @@ ab::store::list_stores() {
   for d in "${_AB_STORE_BASE_DIR}"/*/; do
     [[ -d "${d}" ]] && printf '%s\n' "$(basename "${d}")"
   done
+  # Explicit rc=0: a dir removed between the glob and the -d check made the
+  # loop return 1 (scan_trailing_and 2026-12-15).
+  return 0
 }
 
 # ---------------------------------------------------------------------------

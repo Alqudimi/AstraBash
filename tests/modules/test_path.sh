@@ -203,6 +203,19 @@ _t_true "temp_dir: is_absolute" ab::path::is_absolute "${tmp_dir}"
 rmdir "${tmp_dir}" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
+# set -e bare-call contract (2.3.11 regression): split() with trailing or
+# double slash (empty parts) must NOT return 1 — it killed bare callers.
+# ---------------------------------------------------------------------------
+_bare_rc=0
+bash -c 'set -euo pipefail
+  AB_ROOT='"${AB_ROOT_DIR}"'
+  AB_BOOT_MODE=minimal source "${AB_ROOT}/astrabash.sh" >/dev/null 2>&1 || true
+  source "${AB_ROOT}/modules/path/path.sh"
+  ab::path::split "a/b/" >/dev/null || exit 99
+  ab::path::split "a//b" >/dev/null || exit 98' || _bare_rc=$?
+[[ "${_bare_rc}" == "0" ]] && _t_ok "path::split: trailing/double slash rc=0 (was rc=1)" || _t_fail "path::split: slash rc" "0" "${_bare_rc}"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

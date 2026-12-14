@@ -235,6 +235,18 @@ _t_eq "store: export() survives failing L2 head under set -e" "0" \
 ab::store::destroy sete1 >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------------------
+# set -e bare-call contract (2.3.11 regression): list_stores() must always
+# end rc=0 (a dir removed between glob and -d check returned 1 before).
+# ---------------------------------------------------------------------------
+_bare_rc=0
+bash -c 'set -euo pipefail
+  AB_ROOT='"${AB_ROOT_DIR}"'
+  AB_BOOT_MODE=minimal source "${AB_ROOT}/astrabash.sh" >/dev/null 2>&1 || true
+  source "${AB_ROOT}/modules/store/store.sh"
+  ab::store::list_stores >/dev/null || exit 99' || _bare_rc=$?
+[[ "${_bare_rc}" == "0" ]] && _t_ok "store::list_stores: bare call rc=0" || _t_fail "store::list_stores: rc" "0" "${_bare_rc}"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

@@ -303,6 +303,10 @@ ab::dotenv::list() {
     line="${line#export }"
     [[ "${line}" == *=* ]] && printf '%s\n' "${line}"
   done <"${file}"
+  # Explicit rc=0: the trailing [[ ]] && printf made the loop (and this
+  # function) return 1 whenever the LAST line had no '=' (stray garbage
+  # line) — killing bare callers under set -e (scan_trailing_and 2026-12-15).
+  return 0
 }
 
 # ---------------------------------------------------------------------------

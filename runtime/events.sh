@@ -199,6 +199,9 @@ ab::events::history() {
     local entry="${_AB_EVT_HISTORY[$idx]:-}"
     [[ -n "${entry}" ]] && printf '[%d] %s\n' "${i}" "${entry}"
   done
+  # Explicit rc=0: gaps in the history ring (last slot empty) made the loop
+  # return 1 — killing bare callers under set -e (scan_trailing_and 2026-12-15).
+  return 0
 }
 
 ab::events::enable() { _AB_EVT_ENABLED=1; }

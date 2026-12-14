@@ -286,6 +286,10 @@ ab::cli::complete() {
   while IFS= read -r c; do
     [[ "${c}" == "${cur}"* ]] && COMPREPLY+=("${c}")
   done <<<"${cmds}"
+  # Explicit rc=0: no completion match made the loop return 1; the completion
+  # machinery ignores rc but bare callers under set -e would die
+  # (scan_trailing_and 2026-12-15).
+  return 0
 }
 
 ab::cli::complete_install() {
