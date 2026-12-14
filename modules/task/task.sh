@@ -76,7 +76,7 @@ _ab_task_new_id() {
   local lock_dir="${_AB_TASK_TMPDIR}/.counter.lock.d"
   mkdir -p "${_AB_TASK_TMPDIR}" 2>/dev/null || true
 
-  local locked=0 tries=0 holder_pid=""
+  local locked=0 tries=0 holder_pid="" tomb tomb_pid
   while (( tries < 500 )); do
     if mkdir "${lock_dir}" 2>/dev/null; then
       # Identity for contender-side liveness checks (best-effort)
@@ -86,8 +86,14 @@ _ab_task_new_id() {
     fi
     holder_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
     if [[ "${holder_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${holder_pid}" 2>/dev/null; then
-      # Holder is provably dead — steal the lock dir and retry
-      rm -rf "${lock_dir}" 2>/dev/null || true
+      # Holder is provably dead. Claim the dir by ATOMIC RENAME before
+      # removal — two contenders that both saw it dead cannot both rm -rf
+      # it (one rename wins, the loser retries mkdir); a bare rm -rf here
+      # could delete a FRESH directory created in between by a winner of
+      # a concurrent steal (same class of race fixed in runtime/lock.sh
+      # 2.3.15).
+      tomb="${lock_dir}.dead.$$.$RANDOM$RANDOM"
+      mv "${lock_dir}" "${tomb}" 2>/dev/null && rm -rf "${tomb}" 2>/dev/null || true
       continue
     fi
     sleep 0.01 2>/dev/null || true

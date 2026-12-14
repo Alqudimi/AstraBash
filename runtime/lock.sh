@@ -134,17 +134,40 @@ ab::lock::acquire() {
       return 0
     fi
 
-    # Check if owner is still alive (stale lock recovery).
-    # The pid must be a valid number: a partial/garbage read must never be
-    # mistaken for a dead owner, otherwise we could delete a live lock.
-    # `cat || printf ''` keeps the assignment's exit status 0 even when the
-    # pid file does not exist yet (transient window right after mkdir) —
-    # otherwise `set -e` callers would abort inside acquire.
-    local owner_pid
+    # Stale lock recovery. Three gates, each closing one observed race:
+    #   (1) the pid file must name a DEAD process (a live holder is
+    #       never touched);
+    #   (2) the dir must be at least 2s old (grace period) — a dir with
+    #       a transient/unreadable pid file or a holder that died right
+    #       after acquiring is left alone until it ages out;
+    #   (3) removal happens by ATOMIC RENAME to a private tombstone, then
+    #       re-verification INSIDE the claimed tomb: two contenders that
+    #       both saw the same dead lock can no longer double-recover —
+    #       one rename wins, the loser gets ENOENT. Without the claim, a
+    #       second contender's rm -rf (based on its older stale view)
+    #       deleted a FRESH directory created in between, leaving that
+    #       new owner holding a lock that no longer existed (observed on
+    #       a loaded CI runner: lost counter updates + release-refused
+    #       warnings). If the claimed tomb turns out to hold a live
+    #       holder's dir that slipped through the window, it is restored
+    #       to the original path so the holder can release normally.
+    local owner_pid ts_now ts_own tomb tomb_pid
     owner_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
-    if [[ "${owner_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${owner_pid}" 2>/dev/null; then
-      # Stale lock — owner process is dead, remove it
-      rm -rf "${lock_dir}" 2>/dev/null
+    ts_own="$(cat "${lock_dir}/ts" 2>/dev/null || printf '0')"
+    ts_now="$(ab::compat::hrtime_ms 2>/dev/null || date +%s%3N)"
+    if [[ "${owner_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${owner_pid}" 2>/dev/null \
+      && (( ts_now - ts_own >= 2000 )); then
+      tomb="${lock_dir}.dead.$$.$RANDOM$RANDOM"
+      if mv "${lock_dir}" "${tomb}" 2>/dev/null; then
+        tomb_pid="$(cat "${tomb}/pid" 2>/dev/null || printf '')"
+        if [[ "${tomb_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${tomb_pid}" 2>/dev/null; then
+          rm -rf "${tomb}" 2>/dev/null || true
+        else
+          # A live holder's dir slipped through the claim window — restore
+          # it so its owner can release normally.
+          mv "${tomb}" "${lock_dir}" 2>/dev/null || rm -rf "${tomb}" 2>/dev/null || true
+        fi
+      fi
       continue
     fi
 

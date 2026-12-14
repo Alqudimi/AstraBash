@@ -6,6 +6,32 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.16] — 2026-12-15
+
+### Fixed
+- **Concurrent stale-lock recovery could delete a fresh foreign lock
+  (the residual race behind the 2.3.15 runner failure; runner-confirmed
+  on 2.3.15's CI: `owner=..., us=...` release-refused warning + one
+  lost counter update in `test_lock`).** Two contenders that both saw
+  the same dead lock each did their own `rm -rf`: the first freed the
+  path, a fresh acquirer immediately created a new lock there, and the
+  second contender's removal — based on its earlier stale view —
+  deleted the FRESH directory, leaving its new owner holding a lock
+  that no longer existed (two writers inside the critical section).
+  Stale recovery now claims the directory by **atomic rename to a
+  private tombstone** (`mv` — a concurrent recovery either wins the
+  rename or gets ENOENT, it can never rm a directory it did not
+  claim), re-verifies the pid inside the claimed tomb (a live holder's
+  dir that slipped through the microsecond claim window is restored to
+  the original path so its release works), and only reaches recovery
+  for dirs whose pid is provably dead AND whose acquisition stamp is
+  at least 2 s old (grace period). The same rename-claim was applied
+  to `ab::task`'s dead-holder steal. Verified: targeted recovery race
+  (one dead dir + 8 concurrent contenders → 8/8 increments, zero
+  leftovers), 6 load rounds (5/5 writers each), full suite 70/70.
+
+---
+
 ## [2.3.15] — 2026-12-15
 
 ### Fixed
