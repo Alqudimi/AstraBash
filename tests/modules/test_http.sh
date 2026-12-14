@@ -49,10 +49,28 @@ _t_eq "url_encode: alphanumeric passthrough" "Hello123" "$(ab::http::url_encode 
 _t_eq "url_encode: tilde" "~user" "$(ab::http::url_encode "~user")"
 _t_eq "url_encode: empty" "" "$(ab::http::url_encode "")"
 
+# Non-ASCII byte-wise regression (2.3.13): url_encode's inner token was the
+# ambiguous `$((printf ...)` (SC1102) which relied on bash's fallback parse;
+# it is now the explicit `$( )` form. These assertions pin the byte-wise
+# LC_ALL=C behavior across Arabic, control bytes, percent and emoji —
+# codepoint-wise regressions would produce malformed %XXX tokens here.
+_t_eq "url_encode: arabic bytes" "%D8%A3%D8%A8" "$(ab::http::url_encode "أب")"
+_t_eq "url_encode: arabic with ascii prefix" "ab-arabic%20%D8%A3%D8%A8" "$(ab::http::url_encode "ab-arabic أب")"
+_t_eq "url_encode: percent escaping" "100%25" "$(ab::http::url_encode "100%")"
+_t_eq "url_encode: tab byte" "a%09b" "$(ab::http::url_encode $'a\tb')"
+_t_eq "url_encode: emoji bytes" "emoji%20%F0%9F%9A%80%20test" "$(ab::http::url_encode "emoji 🚀 test")"
+
 _t_eq "url_decode: spaces" "hello world" "$(ab::http::url_decode "hello%20world")"
 _t_eq "url_decode: plus to space" "hello world" "$(ab::http::url_decode "hello+world")"
 _t_eq "url_decode: special" "foo=bar" "$(ab::http::url_decode "foo%3Dbar")"
 _t_eq "url_decode: empty" "" "$(ab::http::url_decode "")"
+
+# Round-trip regression (2.3.13): decode must invert encode exactly,
+# including multi-byte UTF-8 sequences.
+_t_eq "url_decode: arabic round trip" "أب" "$(ab::http::url_decode "%D8%A3%D8%A8")"
+_t_eq "url_decode: emoji round trip" "🚀" "$(ab::http::url_decode "%F0%9F%9A%80")"
+_ENC="$(ab::http::url_encode "path/v1?x=مرحبا")"
+_t_eq "url_decode: full round trip" "path/v1?x=مرحبا" "$(ab::http::url_decode "${_ENC}")"
 
 # ---------------------------------------------------------------------------
 _t_hdr "Query String Building"

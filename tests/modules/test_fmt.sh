@@ -130,6 +130,31 @@ if [[ "${USING_ASSERT}" == "1" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Box
+# ---------------------------------------------------------------------------
+# ab::fmt::box had zero direct coverage while its border path carries the
+# SC2155 hygiene split (2.3.13) — pin structure: corners, title, and the
+# exact line count (top, title, separator, each line, bottom).
+if [[ "${USING_ASSERT}" == "1" ]]; then
+  ab::assert::suite_begin "Box"
+  BOX="$(ab::fmt::box "Title" "line1" "line2")"
+  ab::assert::contains "box: top-left corner" "${BOX}" "╭"
+  ab::assert::contains "box: top-right corner" "${BOX}" "╮"
+  ab::assert::contains "box: bottom corner" "${BOX}" "╰"
+  ab::assert::contains "box: renders title" "${BOX}" "Title"
+  ab::assert::contains "box: renders content" "${BOX}" "line2"
+  mapfile -t BOX_LINES <<< "${BOX}"
+  ab::assert::eq "box: line count (top/title/sep/2 lines/bottom)" 6 "${#BOX_LINES[@]}"
+  ab::assert::suite_end
+else
+  _t_hdr "Box"
+  BOX="$(ab::fmt::box "Title" "line1" "line2")"
+  [[ "${BOX}" == *"╭"* ]] && _t_ok "box: top-left corner" || _t_fail "box: top-left corner"
+  [[ "${BOX}" == *"Title"* ]] && _t_ok "box: renders title" || _t_fail "box: renders title"
+  [[ "${BOX}" == *"╰"* ]] && _t_ok "box: bottom corner" || _t_fail "box: bottom corner"
+fi
+
+# ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
 if [[ "${USING_ASSERT}" == "1" ]]; then
