@@ -164,6 +164,43 @@ ab::log::flush
 _t_ok "flush: does not error"
 
 # ---------------------------------------------------------------------------
+# Regression (2.3.12): %b printf was corrupting JSON escaping — messages
+# containing backslashes or \n-style literals produced invalid JSON.
+_t_hdr "JSON escaping survives emission (2.3.12 regression)"
+
+ab::log::disable_color
+ab::log::disable_timestamps
+ab::log::set_format "json"
+_JSON_OUT="$(ab::log::info 'path=C:\Users temp')"
+# The emitted line must be parseable JSON whose msg round-trips the backslash
+if printf '%s' "${_JSON_OUT}" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["msg"]=="path=C:\\Users temp" else 1)' 2>/dev/null; then
+  _t_ok "json: backslash message parses with escaped backslash"
+else
+  _t_fail "json: backslash message parses" "valid JSON, msg round-trips" "${_JSON_OUT}"
+fi
+
+_JSON_OUT="$(ab::log::info 'quote " inside')"
+if printf '%s' "${_JSON_OUT}" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["msg"]=="quote \" inside" else 1)' 2>/dev/null; then
+  _t_ok "json: quote message parses with escaped quote"
+else
+  _t_fail "json: quote message parses" "valid JSON, msg round-trips" "${_JSON_OUT}"
+fi
+
+_JSON_OUT="$(ab::log::info 'literal \n stays literal')"
+if printf '%s' "${_JSON_OUT}" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["msg"]=="literal \\n stays literal" else 1)' 2>/dev/null; then
+  _t_ok "json: literal backslash-n not interpreted by emitter"
+else
+  _t_fail "json: literal backslash-n kept" "msg contains \\n literally" "${_JSON_OUT}"
+fi
+
+# plain (non-color) text must not interpret escapes either
+ab::log::set_format "text"
+_TEXT_OUT="$(ab::log::info 'literal \n stays literal')"
+_t_eq "text: literal backslash-n kept verbatim" "INFO literal \n stays literal" "${_TEXT_OUT}"
+
+ab::log::enable_timestamps
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

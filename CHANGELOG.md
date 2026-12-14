@@ -6,6 +6,48 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.12] — 2026-12-15
+
+### Fixed
+- **`ab::log` JSON format emitted invalid JSON for messages containing
+  backslashes (medium, execution-confirmed).** The emitter printed every
+  record through `printf '%b'`, which interprets backslash escapes. The
+  JSON path escaped correctly at build time (`\` → `\\`, `"` → `\"` via
+  `_ab_log_json_escape`), but `%b` un-escaped `\\` back to `\` on the way
+  out: `ab::log::info 'path=C:\Users'` produced
+  `{"msg":"path=\Users"}` — `\U` is not a valid JSON escape and every
+  parser rejects the line. Only the colored-text branch needs `%b` (the
+  color variables hold literal `\033[...]` sequences); the JSON,
+  structured and plain-text branches now print with `printf '%s'` so
+  caller data passes through verbatim. Verified end-to-end: emitted lines
+  now round-trip through `json.loads` with the backslash, quote and
+  literal `\n` cases intact. 4 new regression assertions (log 22 → 26).
+
+### Documentation
+- **`docs/api/modules/log.md` rebuilt on the real API** (top of the
+  accuracy-audit queue): 18 real functions documented — `set_level`,
+  `get_level`, `set_file`, `set_format`, `enable_color`/`disable_color`,
+  `enable_timestamps`/`disable_timestamps`, `trace`, `debug`, `info`,
+  `warn`, `error`, `fatal`, `structured`, `audit`, `rotate`, `flush`.
+  All 8 ghost functions removed with an explicit accuracy note
+  (`success`, `section`, `step`, `field`, `push_context`, `pop_context`,
+  `is_debug`, `at_level`) and the three dead env vars
+  (`AB_LOG_LEVEL`, `AB_LOG_FILE`, `AB_LOG_NO_COLOR` are read by nothing)
+  replaced by the real contract: `ab::log::set_level` / `ab::log::set_file`
+  / `AB_LOG_PREFIX`. Every example executed before publication
+  (`scripts/verify_log_doc.sh`, 56 assertions, committed with the docs).
+- **`docs/api/modules/log.ar.md` added** — full faithful Arabic parallel
+  of the rebuilt page (8th Arabic API reference), same executed examples.
+- **Man pages refreshed to the 2.3.12 reality**: `ab.1` (missing commands
+  `upgrade`, `repl`, `watch-mode`, `deps`, `gen` added; `doctor` flags
+  corrected — it accepts none; `changelog` default corrected 5 → 20; dead
+  `AB_LOG_LEVEL` env var removed), `astrabash.7` (29+ → 46 modules, dead
+  log env vars replaced by the real setters), `astrabash-modules.7`
+  (per-module function lists verified against `declare -F`, ghost log
+  entries removed, count corrected).
+
+---
+
 ## [2.3.11] — 2026-12-15
 
 ### Security

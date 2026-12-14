@@ -130,10 +130,25 @@ _ab_log_emit() {
   esac
 
   # Output to stderr for WARN/ERROR/FATAL, stdout for others
+  # NOTE: %b is required ONLY for the colored text branch (the color vars hold
+  # literal "\033[..." sequences that must be expanded). json/structured/plain
+  # must use %s: %b would interpret caller data like "\\\" or "\n" as escapes,
+  # which corrupts the JSON escaping done by _ab_log_json_escape (bug fixed
+  # in 2.3.12: messages containing backslashes produced invalid JSON).
+  local _ab_log_use_b=0
+  [[ "${_AB_LOG_FORMAT}" == "text" && "${_AB_LOG_COLOR}" == "1" ]] && _ab_log_use_b=1
   if [[ "${level}" == "WARN" || "${level}" == "ERROR" || "${level}" == "FATAL" ]]; then
-    printf '%b\n' "${output}" >&2
+    if ((_ab_log_use_b)); then
+      printf '%b\n' "${output}" >&2
+    else
+      printf '%s\n' "${output}" >&2
+    fi
   else
-    printf '%b\n' "${output}"
+    if ((_ab_log_use_b)); then
+      printf '%b\n' "${output}"
+    else
+      printf '%s\n' "${output}"
+    fi
   fi
 
   # Write to file (plain, no ANSI)
