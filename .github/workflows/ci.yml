@@ -11,17 +11,69 @@ permissions:
   contents: read
 
 jobs:
-  shellcheck:
+  lint:
+    name: Lint & syntax (shellcheck + bash -n)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - name: Lint shell scripts
+
+      - name: Install shellcheck v0.10.0 (pinned)
         run: |
-          shopt -s globstar
-          FILES=$(find . -name "*.sh" -not -path "./node_modules/*" -not -path "./.git/*")
-          if [ -n "$FILES" ]; then shellcheck $FILES || true; else echo "No shell scripts found"; fi
-      - name: Bash syntax check
+          curl -fsSL -o /tmp/sc.tar.xz \
+            https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.x86_64.tar.xz
+          tar -xf /tmp/sc.tar.xz -C /tmp
+          sudo install /tmp/shellcheck-v0.10.0/shellcheck /usr/local/bin/shellcheck
+          shellcheck --version
+
+      - name: shellcheck gate (shipped code, zero findings)
         run: |
-          find . -name "*.sh" -not -path "./node_modules/*" -not -path "./.git/*" -exec bash -n {{}} \; && echo "Bash syntax OK"
+          # Gate policy: severity=warning with three documented exclusions:
+          #   SC2034        — namespace-style module variables are API
+          #                   surface (dynamic scoping by design)
+          #   SC1090/SC1091 — dynamic sourcing IS the framework's loader
+          #                   (generated/index.sh, ab::import)
+          # Zero findings is mandatory. The only accepted exceptions are
+          # inline `# shellcheck disable=` directives, each carrying an
+          # on-record rationale next to the code.
+          shellcheck -S warning --exclude=SC2034,SC1090,SC1091 \
+            runtime/*.sh modules/*/*.sh bin/ab astrabash.sh
+
+      - name: bash -n syntax check (whole repo, real failure propagation)
+        run: |
+          # NB: `find -exec bash -n {} \;` does NOT propagate bash's exit
+          # status (verified: find exits 0 even when every bash -n fails),
+          # so the check runs in a loop that collects failures explicitly.
+          status=0
+          while IFS= read -r -d '' f; do
+            bash -n "${f}" || { echo "SYNTAX FAIL: ${f}"; status=1; }
+          done < <(find . -name "*.sh" -not -path "./.git/*" -print0)
+          exit ${status}
+
+  test:
+    name: Test suite (tests/runner.sh)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the full test suite (70 files, ~1500 assertions)
+        run: bash tests/runner.sh
+
+  determinism:
+    name: Deterministic build (byte-stable generated/)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fresh build must match committed generated/
+        run: |
+          # generated/ is committed on purpose; if a fresh build produces
+          # different bytes, the committed artifacts have drifted from the
+          # sources (forgotten rebuild) — fail loudly with a visible diff.
+          bash bin/ab build
+          if ! git diff --exit-code -- generated/; then
+            echo "::error::generated/ drifts from a fresh build — run 'bash bin/ab build' and commit the artifacts"
+            exit 1
+          fi
+
+      - name: Hermetic two-build byte comparison
+        run: bash tests/integration/test_build_determinism.sh
