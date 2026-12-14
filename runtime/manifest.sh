@@ -134,7 +134,12 @@ ab::manifest::load() {
 
   # Register module
   ab::registry::register_module "${id}" "${module_dir}"
+  # deps/exports are space-separated lists; word splitting into separate
+  # arguments is the intended API contract.
+  # shellcheck disable=SC2086
   ab::registry::set_deps "${id}" ${deps}
+  # See above; same intended splitting for exports.
+  # shellcheck disable=SC2086
   ab::registry::set_exports "${id}" ${exports}
 
   # Store metadata

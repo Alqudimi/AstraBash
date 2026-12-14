@@ -52,6 +52,9 @@ ab::file::copy() {
     return 1
   }
   mkdir -p "$(dirname "${dst}")" 2>/dev/null
+  # flags is an intentional multi-flag word (e.g. "-r"); word splitting
+  # into separate arguments is the documented calling contract.
+  # shellcheck disable=SC2086
   cp ${flags} "${src}" "${dst}"
 }
 
@@ -212,7 +215,11 @@ ab::file::backup() {
   # Defensive rescue: a timestamp read must never abort the caller under
   # set -e, however exotic the environment.
   ts="$(date '+%Y%m%d%H%M%S' 2>/dev/null || printf '')"
-  local bak="${backup_dir}/$(basename "${path}").${ts}.bak"
+  # SC2155 hygiene (2.3.13): declare first, assign second. basename on a
+  # verified -f path always exits 0 (proven 2026-12-14); the split keeps
+  # that fact observable instead of masked behind `local`.
+  local bak
+  bak="${backup_dir}/$(basename "${path}").${ts}.bak"
   # Unwritable backup_dir used to abort the caller via mkdir/cp under
   # set -e — fail clean with rc=1 and a typed error instead.
   if ! mkdir -p "${backup_dir}" 2>/dev/null; then
@@ -279,6 +286,9 @@ ab::file::head() {
 
 ab::file::grep() {
   local pattern="$1" path="$2" flags="${3:-}"
+  # flags is an intentional multi-flag word (e.g. "-i -n"); splitting is
+  # the calling contract of ab::file::grep.
+  # shellcheck disable=SC2086
   grep ${flags} "${pattern}" "${path}" 2>/dev/null
 }
 

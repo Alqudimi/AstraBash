@@ -6,6 +6,73 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.13] — 2026-12-15
+
+### Fixed
+- **`ab::http::url_encode` relied on bash's ambiguous `$((` parse
+  (SC1102, the only error-severity finding in the codebase).** The
+  byte-wise encoding loop contained the token
+  `$((printf '%%%02X' "'${byte}") 2>/dev/null)` — an ambiguous `$((`
+  that only bash's fallback parse treats as a command substitution of a
+  subshell; other shells (zsh parses `$((` differently) and future bash
+  versions may read it as arithmetic and break URL encoding entirely.
+  Rewritten to the explicit `$( )` form after verifying byte-identical
+  output on ASCII, Arabic, control-byte, percent and emoji inputs with
+  decode round-trips. 8 new regression assertions pin the byte-wise
+  behavior (test_http 43 → 51): Arabic → `%D8%A3%D8%A8`, tab → `%09`,
+  `100%` → `100%25`, emoji → `%F0%9F%9A%80`, plus full encode→decode
+  round-trips including multi-byte sequences.
+- **14 masked command-substitution return codes surfaced (SC2155,
+  `local x="$(...)"`) across 5 shipped files.** `local` combined with an
+  assignment on one line always exits 0, silently swallowing the inner
+  command's failure — the same failure class the set -e hardening
+  batches hunt, reachable through a lens those batches' scanner did not
+  check. Sites: `file::backup` (bak path), `fmt::box` borders (×2),
+  `ini::get`/`set`/`unset`/`has`/`list_keys` section+key normalization
+  (×9), `log::audit` record, `log::rotate` backup name. Every inner
+  command is deterministic today (proven: `_ab_ini_norm` is pure
+  `printf '%s'`; `basename` on a `-f`-verified path; `date` with a
+  fixed format and no input), so the split changes no reachable
+  behavior — it makes any future regression loud instead of silently
+  producing a wrong key, path or backup name. Covered by the existing
+  ini/log/fmt/file suites.
+- **`ab::arr::sort`/`sort_desc` false-positive silencing**: the eval-
+  assigned `_len` probe tripped SC2154; silenced with an inline
+  directive that records why the eval is safe (name gated by
+  `_ab_arr_gate`), and intended word-splitting sites
+  (`cp/grep ${flags}`, `set_deps/set_exports ${deps}`) documented with
+  directives instead of silent quoting that would change behavior.
+
+### CI
+- **`.github/workflows/ci.yml` rebuilt — the previous file was inert
+  theater.** (1) Push/PR branch filters were the literal string
+  `ain, master]` (mangled, matched nothing); (2) the "Bash syntax
+  check" ran `find -exec bash -n {{}} \;` — `{{}}` resolves to
+  `{<filename>}`, every `bash -n` failed on a nonexistent file, and
+  `find -exec` does not propagate exit statuses, so the step validated
+  nothing while reporting success (verified empirically); (3) shellcheck
+  ran with `|| true` so it could never fail, and CI never ran the test
+  suite at all. The new pipeline has three real jobs: **lint**
+  (shellcheck v0.10.0 pinned, `-S warning --exclude=SC2034,SC1090,SC1091`
+  with zero findings enforced; whole-repo `bash -n` loop with real
+  failure propagation), **test** (the full `tests/runner.sh`, 70 files),
+  and **determinism** (a fresh `ab build` must byte-match the committed
+  `generated/`, plus the hermetic two-build comparison). Gate policy and
+  rationale documented in `docs/ci-cd/repo-gates.md` (bilingual).
+- **Shellcheck adopted as a standing gate**: all 16 findings that
+  survived the `-S warning` + by-design exclusions policy (1 error
+  SC1102, 14 SC2155, 1 SC2154) were fixed this shift — the gate now runs
+  at exactly 0 findings, and the three exclusions are documented design
+  properties (SC2034 namespace-style API variables; SC1090/SC1091 the
+  dynamic loader).
+
+### Tests
+- test_http 43 → 51 assertions (non-ASCII byte-wise encode + round-trip
+  regressions), test_fmt 16 → 22 (first direct `ab::fmt::box` coverage:
+  corners, title, content, exact 6-line structure).
+
+---
+
 ## [2.3.12] — 2026-12-15
 
 ### Fixed

@@ -252,7 +252,12 @@ ab::http::url_encode() {
     byte="${str:$i:1}"
     case "${byte}" in
       [a-zA-Z0-9._~-]) encoded+="${byte}" ;;
-      *) encoded+="$((printf '%%%02X' "'${byte}") 2>/dev/null)"
+      # SC1102 (fixed 2.3.13): the previous token was `$((printf ...)` — an
+      # ambiguous `$((` that only bash's fallback parse treats as a command
+      # substitution of a subshell. Other shells (and future bash parsers)
+      # may read it as arithmetic. Verified byte-identical on ASCII, Arabic,
+      # control chars and emoji before switching to the explicit `$( )` form.
+      *) encoded+="$(printf '%%%02X' "'${byte}" 2>/dev/null)"
     esac
   done
   printf '%s' "${encoded}"

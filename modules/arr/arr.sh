@@ -224,6 +224,10 @@ ab::arr::sort() {
   # passed by checking the first element only). Collect every line.
   # Length check uses the ORIGINAL array: (${arr[@]:-}) on an empty array
   # yields one empty string, which would resurrect a phantom element.
+  # _len IS assigned two lines above via eval (indirect array-size probe);
+  # the static analyzer cannot see through eval, so the false positive is
+  # silenced here with the rationale on record.
+  # shellcheck disable=SC2154
   if (( _len > 0 )); then
     while IFS= read -r line; do
       sorted+=("${line}")

@@ -112,7 +112,12 @@ ab::ini::load() {
 # ab::ini::get NAMESPACE SECTION KEY [DEFAULT]
 # ---------------------------------------------------------------------------
 ab::ini::get() {
-  local ns="$1" section="$(_ab_ini_norm "${2:-__global__}")" key="$(_ab_ini_norm "$3")" default="${4:-}"
+  # SC2155 hygiene (2.3.13): declare first, assign second. _ab_ini_norm is
+  # pure string work (printf '%s' only) and cannot fail; the split keeps
+  # that contract observable instead of masked behind `local`.
+  local ns="$1" default="${4:-}" section key
+  section="$(_ab_ini_norm "${2:-__global__}")"
+  key="$(_ab_ini_norm "$3")"
   local val
   val="$(ab::compat::assoc_get _AB_INI_DATA "${ns}:${section}:${key}")"
   if [[ -n "${val}" ]]; then
@@ -126,7 +131,10 @@ ab::ini::get() {
 # ab::ini::set NAMESPACE SECTION KEY VALUE
 # ---------------------------------------------------------------------------
 ab::ini::set() {
-  local ns="$1" section="$(_ab_ini_norm "${2:-__global__}")" key="$(_ab_ini_norm "$3")" value="$4"
+  # SC2155 hygiene (2.3.13): see ab::ini::get — same split rationale.
+  local ns="$1" value="$4" section key
+  section="$(_ab_ini_norm "${2:-__global__}")"
+  key="$(_ab_ini_norm "$3")"
 
   ab::compat::assoc_set _AB_INI_DATA "${ns}:${section}:${key}" "${value}"
 
@@ -157,7 +165,10 @@ ab::ini::set() {
 # ab::ini::unset NAMESPACE SECTION KEY
 # ---------------------------------------------------------------------------
 ab::ini::unset() {
-  local ns="$1" section="$(_ab_ini_norm "${2:-__global__}")" key="$(_ab_ini_norm "$3")"
+  # SC2155 hygiene (2.3.13): see ab::ini::get — same split rationale.
+  local ns="$1" section key
+  section="$(_ab_ini_norm "${2:-__global__}")"
+  key="$(_ab_ini_norm "$3")"
   ab::compat::assoc_unset _AB_INI_DATA "${ns}:${section}:${key}"
 }
 
@@ -165,7 +176,10 @@ ab::ini::unset() {
 # ab::ini::has NAMESPACE SECTION KEY
 # ---------------------------------------------------------------------------
 ab::ini::has() {
-  local ns="$1" section="$(_ab_ini_norm "${2:-__global__}")" key="$(_ab_ini_norm "$3")"
+  # SC2155 hygiene (2.3.13): see ab::ini::get — same split rationale.
+  local ns="$1" section key
+  section="$(_ab_ini_norm "${2:-__global__}")"
+  key="$(_ab_ini_norm "$3")"
   ab::compat::assoc_has _AB_INI_DATA "${ns}:${section}:${key}"
 }
 
@@ -181,7 +195,9 @@ ab::ini::list_sections() {
 # ab::ini::list_keys NAMESPACE SECTION
 # ---------------------------------------------------------------------------
 ab::ini::list_keys() {
-  local ns="$1" section="$(_ab_ini_norm "${2:-__global__}")"
+  # SC2155 hygiene (2.3.13): see ab::ini::get — same split rationale.
+  local ns="$1" section
+  section="$(_ab_ini_norm "${2:-__global__}")"
   ab::compat::assoc_get _AB_INI_META "${ns}:keys:${section}" | tr ' ' '\n'
 }
 

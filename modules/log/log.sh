@@ -205,7 +205,11 @@ ab::log::audit() {
   else
     ts="$(date '+%Y-%m-%dT%H:%M:%S' 2>/dev/null)"
   fi
-  local record="AUDIT ${ts} user=$(id -un 2>/dev/null || echo unknown) ${msg}"
+  # SC2155 hygiene (2.3.13): declare first, assign second. The id(1) probe
+  # is already rescued inline (|| echo unknown), so the split changes no
+  # reachable behavior — it just keeps the rc observable instead of masked.
+  local record
+  record="AUDIT ${ts} user=$(id -un 2>/dev/null || echo unknown) ${msg}"
   printf '%s\n' "${record}"
   if [[ -n "${_AB_LOG_FILE}" ]]; then
     printf '%s\n' "${record}" >>"${_AB_LOG_FILE}"
@@ -234,7 +238,10 @@ ab::log::rotate() {
   size="$(stat -c %s "${_AB_LOG_FILE}" 2>/dev/null || stat -f %z "${_AB_LOG_FILE}" 2>/dev/null || echo 0)"
 
   if ((size >= max_bytes)); then
-    local backup="${_AB_LOG_FILE}.$(date '+%Y%m%d%H%M%S').bak"
+    # SC2155 hygiene (2.3.13): declare first, assign second — date with a
+    # fixed format and no input cannot fail; keep the rc observable.
+    local backup
+    backup="${_AB_LOG_FILE}.$(date '+%Y%m%d%H%M%S').bak"
     mv "${_AB_LOG_FILE}" "${backup}" 2>/dev/null || true
     _ab_log_emit "INFO" "Log rotated: ${backup}"
   fi

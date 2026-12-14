@@ -158,8 +158,12 @@ ab::fmt::box() {
     fi
   done
   local inner_width=$((max_len + 2))
-  local top_border="╭$(printf '%.0s─' $(seq 1 $inner_width))╮"
-  local bot_border="╰$(printf '%.0s─' $(seq 1 $inner_width))╯"
+  # SC2155 hygiene (2.3.13): declare first, assign second — printf/seq here
+  # are deterministic (integer width), but masking their rc behind `local`
+  # would hide any future regression in this path.
+  local top_border bot_border
+  top_border="╭$(printf '%.0s─' $(seq 1 $inner_width))╮"
+  bot_border="╰$(printf '%.0s─' $(seq 1 $inner_width))╯"
 
   printf '%b%s%b\n' "${_FMT_CYAN}" "${top_border}" "${_FMT_RESET}"
   if [[ -n "${title}" ]]; then
