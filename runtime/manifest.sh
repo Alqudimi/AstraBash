@@ -240,6 +240,14 @@ ab::manifest::register_from_cache() {
 
   [[ -z "${id}" || -z "${dir}" ]] && return 1
 
+  # Cache entries written since 2.3.14 store repo-relative dirs (same
+  # convention as index.sh) so the cache bytes are machine-independent.
+  # Resolve them against AB_ROOT_DIR; absolute entries from caches built
+  # before 2.3.14 keep working untouched.
+  if [[ "${dir}" != /* && -n "${AB_ROOT_DIR:-}" ]]; then
+    dir="${AB_ROOT_DIR}/${dir}"
+  fi
+
   ab::registry::register_module "${id}" "${dir}"
   ab::registry::set_meta "${id}" "version" "${version}"
   ab::registry::set_meta "${id}" "lazy" "${lazy}"

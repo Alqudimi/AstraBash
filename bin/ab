@@ -35,7 +35,7 @@ set -euo pipefail
 _AB_BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AB_ROOT_DIR="$(cd "${_AB_BIN_DIR}/.." && pwd)"
 
-readonly AB_CLI_VERSION="2.3.13"
+readonly AB_CLI_VERSION="2.3.14"
 
 _ab_color_red="\033[0;31m"
 _ab_color_green="\033[0;32m"
@@ -329,6 +329,15 @@ _ab_cmd_generate() {
     while IFS= read -r -d '' mf; do
       local dir line
       dir="$(dirname "${mf}")"
+      # Machine-independent cache (2.3.14): store repo-relative dirs — the
+      # same convention as index.sh's inventory (fixed 2026-12-11). An
+      # absolute dir pins the cache bytes to the build machine's layout and
+      # diverges on every other clone (caught by the CI determinism gate on
+      # its first run: /home/z/my-project/... vs /home/runner/work/...).
+      # NB: `if`, not `[[ ]] &&` — under set -e a false guard would abort.
+      if [[ "${dir}" == "${AB_ROOT_DIR}/"* ]]; then
+        dir="${dir#"${AB_ROOT_DIR}/"}"
+      fi
       line="$(
         AB_MODULE_ID="" AB_MODULE_VERSION="1.0.0" AB_MODULE_LAZY=1
         AB_MODULE_DEPS=() AB_MODULE_REQUIRES=() AB_MODULE_TAGS=() AB_MODULE_EXPORTS=()

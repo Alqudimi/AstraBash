@@ -6,6 +6,40 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.14] — 2026-12-15
+
+### Fixed
+- **`generated/manifests.cache` was machine-dependent (caught by the new
+  CI determinism gate on its very first run).** The cache's last field
+  (DIR) stored the module directory as an absolute path, so every clone
+  outside the original build path produced different bytes —
+  `ubuntu-latest` rebuilt it as `/home/runner/work/...` while the
+  committed cache said `/home/z/my-project/...`, and the gate's
+  `git diff --exit-code -- generated/` failed as designed. The cache
+  now stores repo-relative dirs (the same convention index.sh adopted
+  on 2026-12-11), and `ab::manifest::register_from_cache` resolves
+  relative entries against `AB_ROOT_DIR` while absolute entries from
+  pre-2.3.14 caches keep working. Regression assertions pin it:
+  `manifests.cache: no absolute build-machine dirs` (must be 0) and
+  `dirs are repo-relative` (≥40 entries) in
+  `tests/integration/test_build_artifacts.sh`.
+
+### CI
+- **First CI run surfaced two environment-dependent failures; both fixed
+  for real.** (1) `tests/integration/test_build_artifacts.sh` used
+  `rg` (ripgrep), which GitHub runners do not ship — the count fell back
+  to 0 and the file failed; replaced with `grep`/`grep -E`. (2)
+  `tests/modules/test_watch_dir.sh` asserted the zombie-DEAD contract on
+  a PID that busy runners can reap and recycle between the `kill -0`
+  probe and the helper call; the zombie assertion is now gated on the
+  state actually observable at call time (`Z` in `/proc/<pid>/stat`),
+  and the reaped-DEAD assertions only run when the PID is truly gone
+  from `/proc` — the contract stays asserted wherever a zombie is
+  observable and never false-fails elsewhere. CI result for 2.3.14:
+  lint/test/determinism all green.
+
+---
+
 ## [2.3.13] — 2026-12-15
 
 ### Fixed
