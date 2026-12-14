@@ -57,13 +57,32 @@ while IFS= read -r line; do
 done <"${AB_ROOT_DIR}/generated/index.sh"
 _t_eq "index.sh: inventory lines with absolute paths" "0" "${_abs_count}"
 
-_rel_lines="$(rg -c '^# - ' "${AB_ROOT_DIR}/generated/index.sh" 2>/dev/null || printf '0')"
+# grep, not rg: the suite must run everywhere the framework does
+# (GitHub runners ship no ripgrep; a silently-falling-back rg returned
+# "0 modules" and failed this file on CI).
+_rel_lines="$(grep -c '^# - ' "${AB_ROOT_DIR}/generated/index.sh" 2>/dev/null || printf '0')"
 [[ "${_rel_lines}" -ge 40 ]] && _t_ok "index.sh: inventories the module set (${_rel_lines} modules)" ||
   _t_fail "index.sh: inventories the module set" ">=40 modules" "${_rel_lines}"
 
-_rel_path_sample="$(rg -m1 '^# - .*modules/' "${AB_ROOT_DIR}/generated/index.sh" 2>/dev/null || printf '')"
+_rel_path_sample="$(grep -m1 -E '^# - .*modules/' "${AB_ROOT_DIR}/generated/index.sh" 2>/dev/null || printf '')"
 [[ "${_rel_path_sample}" == *"modules/"* ]] && _t_ok "index.sh: module dirs are repo-relative (modules/…)" ||
   _t_fail "index.sh: module dirs are repo-relative" "contains modules/…" "${_rel_path_sample:-(none)}"
+
+# ---------------------------------------------------------------------------
+# Portability: manifests.cache dirs must be repo-relative too.
+# 2.3.14 regression: the cache's last field (DIR) stored absolute
+# build-machine paths, so the cache bytes diverged on every clone outside
+# the original build path — caught by the CI determinism gate on its first
+# run (ubuntu-latest rebuilt it as /home/runner/work/...).
+# ---------------------------------------------------------------------------
+# NB: `|| true`, not `|| printf '0'` — grep -c already prints 0 on zero
+# matches (and exits 1), so the printf would append a second 0.
+_cache_abs="$(grep -cE '^[^#]+\|/' "${AB_ROOT_DIR}/generated/manifests.cache" 2>/dev/null || true)"
+_t_eq "manifests.cache: no absolute build-machine dirs" "0" "${_cache_abs}"
+
+_cache_rel="$(grep -cE '^[^#]+\|modules/' "${AB_ROOT_DIR}/generated/manifests.cache" 2>/dev/null || true)"
+[[ "${_cache_rel}" -ge 40 ]] && _t_ok "manifests.cache: dirs are repo-relative (${_cache_rel} entries)" ||
+  _t_fail "manifests.cache: dirs are repo-relative" ">=40 entries" "${_cache_rel}"
 
 # ---------------------------------------------------------------------------
 _t_hdr "autoload.map well-formedness"

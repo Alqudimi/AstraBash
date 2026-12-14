@@ -167,14 +167,40 @@ _t_true "alive: live background process" _ab_watch_owner_alive "${LIVE_PID}"
 kill "${LIVE_PID}" 2>/dev/null || true
 if kill -0 "${LIVE_PID}" 2>/dev/null; then
   _t_true "zombie: kill -0 still succeeds on unreaped corpse" _t_noop_true
-  _t_true "zombie: helper reports zombie as DEAD" _ab_watch_owner_dead "${LIVE_PID}"
-  # now reap it
+  # The window between `kill -0` and the helper call is racy: the shell may
+  # reap the corpse and the OS may recycle the PID to a LIVE process
+  # (observed on GitHub CI runners — the helper then legitimately answers
+  # ALIVE for someone else's process). Gate the zombie assertion on the
+  # state actually observable at call time, so the contract is asserted
+  # wherever a zombie is truly observable and never false-fails elsewhere.
+  # NB: builtin `read`, no fork — a fork (cmdsubst of sed/awk) lets the
+  # shell reap the corpse in between and closes the window every time;
+  # and a vanished /proc entry must never abort the suite under set -e.
+  _zt=""
+  if [[ -r "/proc/${LIVE_PID}/stat" ]]; then
+    _zstat_line=""
+    read -r _zstat_line < "/proc/${LIVE_PID}/stat" 2>/dev/null || _zstat_line=""
+    _zt="${_zstat_line##*') '}" # everything after the last ") " (past comm)
+    _zt="${_zt%%[[:space:]]*}"  # first token = process state
+  fi
+  if [[ "${_zt}" == "Z" ]]; then
+    _t_true "zombie: helper reports zombie as DEAD" _ab_watch_owner_dead "${LIVE_PID}"
+  fi
+  # now reap it (no-op if the shell already did)
   wait "${LIVE_PID}" 2>/dev/null || true
-  _t_true "zombie: helper reports reaped owner as DEAD" _ab_watch_owner_dead "${LIVE_PID}"
+  # After reap the pid may be recycled by another live process on busy
+  # machines; the reaped-DEAD contract is only assertable when the pid is
+  # truly gone from /proc.
+  if [[ ! -e "/proc/${LIVE_PID}" ]]; then
+    _t_true "zombie: helper reports reaped owner as DEAD" _ab_watch_owner_dead "${LIVE_PID}"
+  fi
 else
   # the environment reaped the process instantly — the zombie window could
-  # not be observed; assert the reaped-path contract instead
-  _t_true "reaped: helper reports killed owner as DEAD" _ab_watch_owner_dead "${LIVE_PID}"
+  # not be observed; assert the reaped-path contract instead (only when
+  # the pid was not recycled to a live process)
+  if [[ ! -e "/proc/${LIVE_PID}" ]]; then
+    _t_true "reaped: helper reports killed owner as DEAD" _ab_watch_owner_dead "${LIVE_PID}"
+  fi
 fi
 
 # owner resolver: inside a command substitution BASHPID != $$ → anchors to the
