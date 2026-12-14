@@ -272,26 +272,69 @@ ab::ini::merge() {
 # ab::ini::to_json NAMESPACE
 # Output as JSON object {section: {key: value}}.
 # ---------------------------------------------------------------------------
+# Internal: escape a string as a JSON string BODY (no surrounding quotes).
+# Order matters: backslash MUST be doubled first — escaping the quote first
+# would inject new backslashes that the backslash pass would double again.
+# Control characters (0x00-0x1F) are illegal raw in JSON strings and broke
+# the output at the parser (canary 2026-12-15: value "a\<nl>b" produced
+# invalid JSON; "C:\path" emitted "\p" which JSON reads as an escape).
+_ab_ini_json_escape() {
+  local s="$1"
+  if [[ "${s}" != *[[:cntrl:]]* ]]; then
+    # Fast path: only backslash and quote need attention.
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    printf '%s' "${s}"
+    return 0
+  fi
+  # Slow path: walk character by character (multibyte-safe per locale).
+  local out="" c i code
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "${c}" in
+      '\\') out+='\\' ;;
+      '"') out+='\"' ;;
+      $'\n') out+='\n' ;;
+      $'\t') out+='\t' ;;
+      $'\r') out+='\r' ;;
+      *)
+        if [[ "${c}" == *[[:cntrl:]]* ]]; then
+          code="$(printf '%d' "'${c}")"
+          # \uXXXX as literal text — JSON readers decode it.
+          out+="$(printf '\\u%04x' "${code}")"
+        else
+          out+="${c}"
+        fi
+        ;;
+    esac
+  done
+  printf '%s' "${out}"
+}
+
 ab::ini::to_json() {
   local ns="$1"
   local sections
   sections="$(ab::ini::list_sections "${ns}")"
 
+  local esc_section esc_key
   printf '{\n'
   local first_section=1 section
   for section in ${sections}; do
     [[ "${first_section}" == "0" ]] && printf ',\n'
     first_section=0
-    printf '  "%s": {\n' "${section}"
+    # Section names and keys are INI free-form data too — a quote or
+    # backslash in either broke the JSON just as badly as in values.
+    esc_section="$(_ab_ini_json_escape "${section}")"
+    printf '  "%s": {\n' "${esc_section}"
     local first_key=1 key
     for key in $(ab::ini::list_keys "${ns}" "${section}"); do
       local val
       val="$(ab::ini::get "${ns}" "${section}" "${key}")"
-      # Escape double quotes in value
-      val="${val//\"/\\\"}"
+      esc_key="$(_ab_ini_json_escape "${key}")"
+      val="$(_ab_ini_json_escape "${val}")"
       [[ "${first_key}" == "0" ]] && printf ',\n'
       first_key=0
-      printf '    "%s": "%s"' "${key}" "${val}"
+      printf '    "%s": "%s"' "${esc_key}" "${val}"
     done
     printf '\n  }'
   done

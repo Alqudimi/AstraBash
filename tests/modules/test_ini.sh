@@ -20,6 +20,8 @@ _sect() { printf "\n\033[1;36m── %s ──\033[0m\n" "$*"; }
 
 AB_BOOT_MODE=minimal source "${AB_ROOT_DIR}/astrabash.sh"
 source "${AB_ROOT_DIR}/modules/ini/ini.sh"
+# json helpers are needed for the to_json escaping round-trip (2.3.11).
+source "${AB_ROOT_DIR}/modules/json/json.sh"
 
 # Create a temporary INI file for testing
 _INI_TMP="$(mktemp /tmp/test_ab_ini.XXXXXX.ini)"
@@ -99,6 +101,30 @@ _sect "INI: to_json"
 json_out="$(ab::ini::to_json "test")"
 [[ "${json_out}" == *'"database"'* ]] && _ok "to_json includes database key" || _fail "to_json missing database"
 [[ "${json_out}" == *'"host"'* ]] && _ok "to_json includes host field" || _fail "to_json missing host"
+
+_sect "INI: to_json escaping (2.3.11 regression)"
+_eq() { [[ "$2" == "$3" ]] && _ok "$1" || _fail "$1: got [$2] want [$3]"; }
+# 2.3.10 and earlier escaped ONLY double quotes — a value containing a
+# backslash emitted "\p" (which JSON decodes as an escape) and values with
+# newlines/control characters produced JSON that failed every parser.
+ab::ini::set "esc" "app" "bs" 'C:\path\to'
+ab::ini::set "esc" "app" "nl" "$(printf 'line1\nline2')"
+ab::ini::set "esc" "app" "tab" "$(printf 'a\tb')"
+ab::ini::set "esc" "app" "qt" 'say "hi"'
+ab::ini::set "esc" "app" "ctl" "$(printf 'a\x01b')"
+esc_out="$(ab::ini::to_json "esc")"
+if ab::json::validate "${esc_out}" >/dev/null 2>&1; then
+  _ok "to_json output with hostile values is valid JSON"
+else
+  _fail "to_json output invalid JSON with hostile values"
+fi
+_eq "backslash round-trips" 'C:\path\to' "$(ab::json::get "${esc_out}" 'app.bs')"
+_eq "newline escapes and round-trips" "$(printf 'line1\nline2')" "$(ab::json::get "${esc_out}" 'app.nl')"
+_eq "tab escapes and round-trips" "$(printf 'a\tb')" "$(ab::json::get "${esc_out}" 'app.tab')"
+_eq "quote round-trips" 'say "hi"' "$(ab::json::get "${esc_out}" 'app.qt')"
+_eq "control char as \\uXXXX round-trips" "$(printf 'a\x01b')" "$(ab::json::get "${esc_out}" 'app.ctl')"
+[[ "${esc_out}" == *'\\path'* ]] && _ok "backslash emitted doubled" || _fail "backslash not doubled in output"
+[[ "${esc_out}" == *"\u0001"* ]] && _ok "control char emitted as \\uXXXX" || _fail "control char not escaped as \\uXXXX"
 
 _sect "INI: unset key"
 ab::ini::set "test" "server" "temp_key" "temp_val"
