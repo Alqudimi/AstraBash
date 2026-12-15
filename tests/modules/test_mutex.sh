@@ -172,6 +172,84 @@ _t_true "subshell: lock still held by owner" ab::mutex::is_held "guard1"
 ab::mutex::release "guard1"
 
 # ---------------------------------------------------------------------------
+_t_hdr "Zero-timeout acquire is non-blocking (2.3.17 regression)"
+
+# Regression: the timeout check was gated on `timeout > 0`, so a zero
+# timeout spun forever while the lock was held by a live process (the same
+# latent bug ab::lock::try had). Bounded by a watchdog poll.
+ab::mutex::acquire "zto" 5
+(
+  _rc=0
+  ab::mutex::acquire "zto" 0 2>/dev/null || _rc=$?
+  printf '%d' "${_rc}" >"${AB_MUTEX_DIR}/zto.rc"
+) &
+_watchdog=$!
+_zto_rc=""
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+  if [[ -f "${AB_MUTEX_DIR}/zto.rc" ]]; then
+    _zto_rc="$(cat "${AB_MUTEX_DIR}/zto.rc")"
+    break
+  fi
+  sleep 0.3 2>/dev/null || sleep 1
+done
+wait "${_watchdog}" 2>/dev/null || true
+_t_eq "acquire timeout=0: returns 1 promptly while held" "1" "${_zto_rc:-<hung>}"
+ab::mutex::release "zto"
+
+# wait() with timeout=0 performs a single check: 1 when held, 0 when free.
+ab::mutex::acquire "wt0" 5
+_wait0_rc=0
+ab::mutex::wait "wt0" 0 2>/dev/null || _wait0_rc=$?
+_t_eq "wait timeout=0: held returns 1" "1" "${_wait0_rc}"
+ab::mutex::release "wt0"
+_wait0_rc=0
+ab::mutex::wait "wt0" 0 2>/dev/null || _wait0_rc=$?
+_t_eq "wait timeout=0: free returns 0" "0" "${_wait0_rc}"
+
+# ---------------------------------------------------------------------------
+_t_hdr "Claim protocol: live holder never stolen, dead holder recovered"
+
+# A dir whose pid file names a LIVE process must never be touched by stale
+# recovery: try_acquire returns 1 and the dir survives.
+_holder_dir="${AB_MUTEX_DIR}/liveholder.lock"
+mkdir -p "${_holder_dir}"
+sleep 30 & _live_pid=$!
+printf '%s' "${_live_pid}" >"${_holder_dir}/pid"
+printf 'tok-foreign' >"${_holder_dir}/.token"
+_try_live_rc=0
+ab::mutex::try_acquire "liveholder" 2>/dev/null || _try_live_rc=$?
+_t_eq "try_acquire: live holder not stolen (rc=1)" "1" "${_try_live_rc}"
+_t_true "try_acquire: live holder's dir survived" test -d "${_holder_dir}"
+kill "${_live_pid}" 2>/dev/null || true
+wait "${_live_pid}" 2>/dev/null || true
+rm -rf "${_holder_dir}"
+
+# A dir whose pid file names a DEAD process is recovered via the claim
+# protocol (atomic rename → re-verify inside the tomb → remove), and the
+# recovered lock is fully owned: releasable by the recoverer.
+_stale_dir="${AB_MUTEX_DIR}/staleholder.lock"
+mkdir -p "${_stale_dir}"
+printf '%s' "999999" >"${_stale_dir}/pid"
+printf 'tok-stale' >"${_stale_dir}/.token"
+_t_true "try_acquire: dead holder recovered" ab::mutex::try_acquire "staleholder"
+_t_true "try_acquire: recovered lock releasable" ab::mutex::release "staleholder"
+_t_false "try_acquire: recovered lock freed" ab::mutex::is_held "staleholder"
+
+# ---------------------------------------------------------------------------
+_t_hdr "Orphaned tombstone sweep (2.3.17)"
+
+_tomb_old="${AB_MUTEX_DIR}/.dead.old.example"
+_tomb_new="${AB_MUTEX_DIR}/.dead.fresh.example"
+mkdir -p "${_tomb_old}" "${_tomb_new}"
+touch -d "2 hours ago" "${_tomb_old}" 2>/dev/null || true
+_AB_MUTEX_LAST_SWEEP_S=0
+ab::mutex::acquire "sweep_probe" 5 2>/dev/null || true
+ab::mutex::release "sweep_probe"
+_t_false "sweep: tombstone older than TTL removed" test -d "${_tomb_old}"
+_t_true "sweep: fresh tombstone preserved" test -d "${_tomb_new}"
+rm -rf "${_tomb_new}" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
 # Cleanup
 rm -rf "${AB_MUTEX_DIR}"
 

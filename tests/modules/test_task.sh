@@ -219,6 +219,24 @@ _t_eq "counter: id minted under foreign lock" "yes" \
 _t_true "counter: foreign lock dir preserved (not stolen)" test -d "${_ab_foreign_lock}"
 rmdir "${_ab_foreign_lock}"
 
+# 1b) 2.3.17 regression: a DEAD holder is recovered via the claim protocol
+#    (atomic rename → re-verify inside the tomb → remove) — the runtime/
+#    lock.sh 2.3.16 pattern backported to the task counter. After recovery
+#    the winner mints the id and cleans up, and NO .dead.* tombstone is
+#    left orphaned in the tmpdir.
+_claim_lock="${_AB_TASK_TMPDIR}/.counter.lock.d"
+mkdir -p "${_claim_lock}"
+printf '%s' "999999" >"${_claim_lock}/pid"
+_ab_task_new_id
+_t_eq "counter: id minted past dead holder (claim protocol)" "yes" \
+  "$( [[ "${_AB_TASK_NEW_ID}" =~ ^task_[0-9]+$ ]] && echo yes || echo no )"
+_t_false "counter: recovered dead-holder dir removed by winner" test -d "${_claim_lock}"
+_ab_leftover_tomb="no"
+for _d in "${_AB_TASK_TMPDIR}"/.counter.lock.d.dead.*; do
+  [[ -d "${_d}" ]] && _ab_leftover_tomb="yes"
+done
+_t_eq "counter: no orphan tombstone left after claim" "no" "${_ab_leftover_tomb}"
+
 # 2) Sequential minting increments the file counter by the number of calls.
 _counter_before="$(cat "${_AB_TASK_TMPDIR}/.counter" 2>/dev/null || printf '0')"
 _ab_task_new_id

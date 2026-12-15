@@ -217,6 +217,60 @@ ab::lock::release coll.sub
 _t_false "coll.sub released" ab::lock::is_locked coll.sub
 
 # ---------------------------------------------------------------------------
+_t_hdr "try: non-blocking contract (2.3.17 regression)"
+
+# try() is documented as "Attempt to acquire lock immediately (no wait).
+# Returns 1 if not available." Regression: the acquire timeout check was
+# gated on `timeout > 0`, so with timeout=0 try() spun forever while a live
+# holder owned the lock. Bounded by a watchdog poll — if try() hangs, the
+# test fails instead of stalling the whole runner.
+ab::lock::acquire try_held_lock 5
+(
+  _rc=0
+  ab::lock::try try_held_lock true >"${AB_LOCK_DIR}/try.out" 2>/dev/null || _rc=$?
+  printf '%d' "${_rc}" >"${AB_LOCK_DIR}/try.rc"
+) &
+_watchdog=$!
+_tried_rc=""
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+  if [[ -f "${AB_LOCK_DIR}/try.rc" ]]; then
+    _tried_rc="$(cat "${AB_LOCK_DIR}/try.rc")"
+    break
+  fi
+  sleep 0.3 2>/dev/null || sleep 1
+done
+wait "${_watchdog}" 2>/dev/null || true
+_t_eq "try: returns 1 promptly while held (non-blocking)" "1" "${_tried_rc:-<hung>}"
+_t_true "try: refused attempt left the holder's dir intact" test -d "${AB_LOCK_DIR}/try_held_lock"
+ab::lock::release try_held_lock
+
+# try() must run CMD and propagate its exit code when the lock is free.
+_try_out="$(ab::lock::try try_free_lock echo tried-ok 2>/dev/null)" && _try_rc=0 || _try_rc=$?
+_t_eq "try: runs CMD when lock is free" "tried-ok" "${_try_out}"
+_t_eq "try: successful CMD rc propagated" "0" "${_try_rc}"
+ab::lock::try try_free_lock2 false >/dev/null 2>&1 && _try_rc=0 || _try_rc=$?
+_t_eq "try: failing CMD rc propagated" "1" "${_try_rc}"
+_t_false "try: released the lock after CMD ran" ab::lock::is_locked try_free_lock2
+
+# ---------------------------------------------------------------------------
+_t_hdr "Orphaned tombstone sweep (2.3.17)"
+
+# A process that dies between the mv-claim and the rm -rf leaves its
+# .dead.* tombstone behind. The throttled sweep at acquire time removes
+# tombstones older than AB_LOCK_TOMBSTONE_TTL_S and must never touch fresh
+# ones (a claim mid-recovery).
+_tomb_old="${AB_LOCK_DIR}/.dead.old.example"
+_tomb_new="${AB_LOCK_DIR}/.dead.fresh.example"
+mkdir -p "${_tomb_old}" "${_tomb_new}"
+touch -d "2 hours ago" "${_tomb_old}" 2>/dev/null || true
+_AB_LOCK_LAST_SWEEP_S=0
+ab::lock::acquire sweep_probe 5 >/dev/null 2>&1
+ab::lock::release sweep_probe
+_t_false "sweep: tombstone older than TTL removed" test -d "${_tomb_old}"
+_t_true "sweep: fresh tombstone preserved" test -d "${_tomb_new}"
+rm -rf "${_tomb_new}" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
 _t_hdr "Cleanup test directory"
 
 ab::lock::cleanup
