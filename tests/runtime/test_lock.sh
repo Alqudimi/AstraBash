@@ -271,6 +271,72 @@ _t_true "sweep: fresh tombstone preserved" test -d "${_tomb_new}"
 rm -rf "${_tomb_new}" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
+_t_hdr "Cleanup never removes the shared base dir (2.3.18 regression)"
+
+# Regression: ab::lock::cleanup used to `rmdir "${AB_LOCK_DIR}"` on exit.
+# Between one holder's release and the next contender's mkdir the shared
+# base dir is transiently EMPTY, so an exiting writer pulled it out from
+# under every concurrent poller — their mkdirs then failed ENOENT for the
+# whole timeout (CI-observed: 5 concurrent writers, 4 ERR_TIMEOUTs, one
+# lost increment). The base dir is a shared resource with no safe owner:
+# cleanup must leave it in place.
+ab::lock::acquire cleanup_base_probe 5
+ab::lock::release cleanup_base_probe
+ab::lock::cleanup 2>/dev/null || true
+_t_true "cleanup: shared AB_LOCK_DIR still exists" test -d "${AB_LOCK_DIR}"
+
+# A contender whose parent dir vanishes mid-poll must self-heal: acquire
+# re-asserts `mkdir -p "${AB_LOCK_DIR}"` on EVERY attempt. The contender
+# polls the SAME lock name (real contention); the rc file lives OUTSIDE
+# AB_LOCK_DIR because the rm -rf wipes that whole tree.
+ab::lock::acquire selfheal_probe 10
+_heal_rc_file="$(mktemp)"
+(
+  _heal_rc=0
+  ab::lock::acquire selfheal_probe 8 2>/dev/null || _heal_rc=$?
+  printf '%d' "${_heal_rc}" >"${_heal_rc_file}"
+) &
+_heal_pid=$!
+sleep 0.5   # contender is now inside its poll loop (holder alive)
+rm -rf "${AB_LOCK_DIR}"   # parent + holder dir vanish mid-poll
+ab::lock::release selfheal_probe 2>/dev/null || true   # holder: no-op now
+_heal_rc=""
+for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
+  if [[ -s "${_heal_rc_file}" ]]; then
+    _heal_rc="$(cat "${_heal_rc_file}")"
+    break
+  fi
+  sleep 0.5 2>/dev/null || sleep 1
+done
+wait "${_heal_pid}" 2>/dev/null || true
+_t_eq "self-heal: contender acquires after parent dir vanished mid-poll" "0" "${_heal_rc:-<timeout>}"
+rm -f "${_heal_rc_file}"
+ab::lock::release selfheal_probe 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+_t_hdr "Grace period is mtime-based and never bypassed (2.3.18 regression)"
+
+# Regression: the grace gate used the ts FILE (`ts_now - ts_own >= 2000`);
+# when the ts file was unreadable, ts_own=0 made the comparison ALWAYS
+# true — a dir whose holder was mid-release (ts already unlinked by the
+# owner's own rm -rf) could be claimed instantly. The grace now uses the
+# DIR mtime, and an unreadable mtime skips recovery conservatively.
+_stale_fresh="${AB_LOCK_DIR}/grace_probe"
+mkdir -p "${_stale_fresh}"
+printf '%s' "999999" >"${_stale_fresh}/pid"   # dead pid, NO ts file, FRESH mtime
+_grace_rc=0
+ab::lock::acquire grace_probe 1 2>/dev/null || _grace_rc=$?
+_t_eq "grace: fresh dir with dead pid NOT recovered inside 1s timeout" "1" "${_grace_rc}"
+_t_true "grace: fresh dir survived the grace window" test -d "${_stale_fresh}"
+# After the dir ages past the grace window, recovery proceeds normally:
+# acquire claims it, the recovered dir is OURS (releasable), and the old
+# stale content (pid=999999) is gone.
+sleep 2.2 2>/dev/null || sleep 3
+ab::lock::acquire grace_probe 5 2>/dev/null || true
+ab::lock::release grace_probe 2>/dev/null || true
+_t_false "grace: aged dir recovered, acquired and releasable" test -d "${_stale_fresh}"
+
+# ---------------------------------------------------------------------------
 _t_hdr "Cleanup test directory"
 
 ab::lock::cleanup

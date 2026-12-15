@@ -98,9 +98,34 @@ _ab_lock_dir() {
 # ---------------------------------------------------------------------------
 # Internal: filesystem mtime of a lock dir in epoch seconds (0 = unknown).
 # GNU stat first, BSD stat second — both failures mean "skip this entry".
+# Used by the tombstone sweep, whose 1-hour TTL is fine at second grain.
 # ---------------------------------------------------------------------------
 _ab_lock_dir_mtime_s() {
   stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0'
+}
+
+# ---------------------------------------------------------------------------
+# Internal: filesystem mtime of a lock dir in epoch MILLISECONDS
+# (0 = unknown). Millisecond grain matters for the 2-second recovery grace:
+# at whole-second grain a dir only 1.0–1.9 s old can present an age of 2
+# (`now - mtime` truncates both sides), which let recovery fire inside the
+# grace window (observed: flaky regression probe, recovered at ~1.1 s).
+# GNU date -r first (true ms), stat seconds ×1000 second, 0 = skip.
+# ---------------------------------------------------------------------------
+_ab_lock_dir_mtime_ms() {
+  local ms
+  ms="$(date -r "$1" +%s%3N 2>/dev/null || printf '')"
+  if [[ "${ms}" =~ ^[0-9]{13}$ ]]; then
+    printf '%s' "${ms}"
+    return 0
+  fi
+  local secs
+  secs="$(_ab_lock_dir_mtime_s "$1")"
+  if [[ "${secs}" =~ ^[0-9]+$ ]] && (( secs > 0 )); then
+    printf '%d' "$(( secs * 1000 ))"
+    return 0
+  fi
+  printf '0'
 }
 
 # ---------------------------------------------------------------------------
@@ -168,7 +193,13 @@ ab::lock::acquire() {
   local poll="${AB_LOCK_POLL_INTERVAL}"
 
   while true; do
-    # Atomic mkdir — succeeds only if directory doesn't exist
+    # Atomic mkdir — succeeds only if directory doesn't exist. The parent
+    # AB_LOCK_DIR is re-asserted on EVERY attempt: another process's EXIT
+    # trap may rmdir the (transiently empty) shared base dir between our
+    # polls — without this, every subsequent mkdir fails with ENOENT for
+    # the whole timeout and the caller wrongly times out (CI-observed:
+    # 5 concurrent writers lost 4 increments that way; fixed 2.3.17).
+    mkdir -p "${AB_LOCK_DIR}" 2>/dev/null || true
     if mkdir "${lock_dir}" 2>/dev/null; then
       # Ownership token FIRST (best-effort: a metadata write failure
       # must never abort a set -e caller inside acquire), then the
@@ -194,9 +225,16 @@ ab::lock::acquire() {
     # Stale lock recovery. Three gates, each closing one observed race:
     #   (1) the pid file must name a DEAD process (a live holder is
     #       never touched);
-    #   (2) the dir must be at least 2s old (grace period) — a dir with
-    #       a transient/unreadable pid file or a holder that died right
-    #       after acquiring is left alone until it ages out;
+    #   (2) the dir must be at least 2s old (grace period) — measured by
+    #       the DIR's mtime at MILLISECOND grain, not the ts file: during
+    #       the owner's own rm -rf teardown the ts file can vanish before
+    #       the dir does, and a ts-based grace (`ts_now - 0 >= 2000` when
+    #       the file is unreadable) was ALWAYS true — the grace never
+    #       protected anything in exactly the windows it exists for
+    #       (CI-observed: recovery claimed a dir whose holder was
+    #       mid-release). Second grain additionally truncated a 1.1 s old
+    #       dir to an age of 2 — hence milliseconds. An unreadable mtime
+    #       (0) skips recovery this poll — conservative.
     #   (3) removal happens by ATOMIC RENAME to a private tombstone, then
     #       re-verification INSIDE the claimed tomb: two contenders that
     #       both saw the same dead lock can no longer double-recover —
@@ -208,26 +246,30 @@ ab::lock::acquire() {
     #       warnings). If the claimed tomb turns out to hold a live
     #       holder's dir that slipped through the window, it is restored
     #       to the original path so the holder can release normally.
-    local owner_pid ts_now ts_own tomb tomb_pid
+    local owner_pid now_ms mtime_ms dir_age_ms tomb tomb_pid
     owner_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
-    ts_own="$(cat "${lock_dir}/ts" 2>/dev/null || printf '0')"
-    ts_now="$(ab::compat::hrtime_ms 2>/dev/null || date +%s%3N)"
-    if [[ "${owner_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${owner_pid}" 2>/dev/null \
-      && (( ts_now - ts_own >= 2000 )); then
-      tomb="${lock_dir}.dead.$$.$RANDOM$RANDOM"
-      if mv "${lock_dir}" "${tomb}" 2>/dev/null; then
-        tomb_pid="$(cat "${tomb}/pid" 2>/dev/null || printf '')"
-        if [[ "${tomb_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${tomb_pid}" 2>/dev/null; then
-          rm -rf "${tomb}" 2>/dev/null || true
-        else
-          # A live holder's dir slipped through the claim window — restore
-          # it so its owner can release normally.
-          mv "${tomb}" "${lock_dir}" 2>/dev/null || rm -rf "${tomb}" 2>/dev/null || true
+    if [[ "${owner_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${owner_pid}" 2>/dev/null; then
+      now_ms="$(ab::compat::hrtime_ms 2>/dev/null || date +%s%3N)"
+      mtime_ms="$(_ab_lock_dir_mtime_ms "${lock_dir}")"
+      if [[ "${now_ms}" =~ ^[0-9]+$ ]] && (( now_ms > 0 )) \
+        && [[ "${mtime_ms}" =~ ^[0-9]+$ ]] && (( mtime_ms > 0 )); then
+        dir_age_ms=$(( now_ms - mtime_ms ))
+        if (( dir_age_ms >= 2000 )); then
+          tomb="${lock_dir}.dead.$$.$RANDOM$RANDOM"
+          if mv "${lock_dir}" "${tomb}" 2>/dev/null; then
+            tomb_pid="$(cat "${tomb}/pid" 2>/dev/null || printf '')"
+            if [[ "${tomb_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${tomb_pid}" 2>/dev/null; then
+              rm -rf "${tomb}" 2>/dev/null || true
+            else
+              # A live holder's dir slipped through the claim window —
+              # restore it so its owner can release normally.
+              mv "${tomb}" "${lock_dir}" 2>/dev/null || rm -rf "${tomb}" 2>/dev/null || true
+            fi
+          fi
+          continue
         fi
       fi
-      continue
     fi
-
     # Timeout check — pure-bash integer arithmetic (elapsed tracked in
     # centiseconds). The `timeout > 0` guard MUST NOT gate this branch:
     # with TIMEOUT_S=0 the very first failed attempt must time out
@@ -382,8 +424,15 @@ ab::lock::cleanup() {
   for n in "${_AB_LOCK_OWNED[@]:-}"; do
     [[ -n "${n}" ]] && ab::lock::release "${n}" 2>/dev/null || true
   done
-  # Clean up empty lock base dir if we created it
-  rmdir "${AB_LOCK_DIR}" 2>/dev/null || true
+  # Clean up empty lock base dir if we created it — REMOVED (2.3.17).
+  # rmdir-ing the shared AB_LOCK_DIR races every OTHER process's acquire:
+  # the dir is transiently empty between one holder's release and the next
+  # contender's mkdir, and the exiting process pulled it out from under
+  # them — their subsequent mkdirs fail ENOENT for the whole timeout
+  # (CI-observed mass timeouts + lost counter updates). The base dir is a
+  # shared resource with no safe owner; mkdir -p on acquire re-creates it
+  # cheaply, and /tmp cleaners handle it when nobody uses it.
+  :
 }
 
 # ---------------------------------------------------------------------------
