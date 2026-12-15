@@ -48,6 +48,8 @@ exported function documented, every example executed before publication:
 | [`time.md`](modules/time.md) | 30 | [`time.ar.md`](modules/time.ar.md) |
 | [`schema.md`](modules/schema.md) | 9 | [`schema.ar.md`](modules/schema.ar.md) |
 | [`log.md`](modules/log.md) | 18 | [`log.ar.md`](modules/log.ar.md) |
+| [`lock.md`](modules/lock.md) | 9 | — |
+| [`mutex.md`](modules/mutex.md) | 9 | — |
 
 The `schema.md` row was added on 2026-12-14 during the 2.3.10 development run:
 the module's code was hardened (field-name gate, literal default values,
@@ -75,6 +77,22 @@ the real API too (it had documented `add_file`, `set_max_size`,
 of which exist). The 8 ghost tokens the scanner still reports on `log.md`
 and the 5 on `log_advanced.md` are the intentional warnings in their
 accuracy notes and "does NOT exist" tables.
+
+The `lock.md` and `mutex.md` rows were added on 2026-12-16 during the
+2.3.17 testing run, alongside the lock-protocol code changes in the same
+release. Both pages were rebuilt on the real API with 36/36 executed
+verification assertions (`scripts/verify_lock_mutex_docs.sh`): lock.md
+had documented a ghost `try_acquire` (real API: `ab::lock::try`), ghost
+`MAX_TRIES` parameter and default, `is_held` (real: `is_locked`),
+`force_release` and `is_stale` (neither exists — stale recovery is
+automatic under the claim protocol), plus the pre-protocol rm -rf
+recovery description; mutex.md had documented a ghost `acquire_or_fail`,
+ghost `AB_MUTEX_POLL_MS`/`AB_MUTEX_STALE_TIMEOUT` variables, a wrong
+`AB_MUTEX_DIR` default, and described mutex as a wrapper over lock
+(it is an independent implementation sharing the token protocol).
+The wiki (`Lock-Subsystem.md`) and the concurrency tutorial carried the
+same lock-side ghosts and were corrected in the same run. The scanner
+now reports **zero** ghost tokens on both pages.
 
 The remaining ghost tokens inside the rebuilt pages are **intentional**:
 they are the names listed in each page's accuracy note ("these functions
@@ -104,8 +122,8 @@ replacement table are now superseded by the real page.
 
 ## Rebuild queue — طابور إعادة البناء
 
-**35 pages remain to be rebuilt on the real API, carrying
-382 ghost references** (the scanner reports 446 tokens on 43 pages;
+**33 pages remain to be rebuilt on the real API, carrying
+377 ghost references** (the scanner reports 441 tokens on 41 pages;
 65 of those are the intentional warnings inside the rebuilt pages). Ordered by how central the
 module is; each rebuild follows the same bar as the finished ones:
 every real function documented, every example executed first.
@@ -128,9 +146,7 @@ every real function documented, every example executed first.
 | 14 | [`git.md`](modules/git.md) | 45 | 10 | `ab::git::add`, `ab::git::changed_files`, `ab::git::count_commits`, `ab::git::diff_staged`, `ab::git::is_branch`, `ab::git::is_tag`, `ab::git::last_commit`, `ab::git::last_tag`, `ab::git::remote_branches`, `ab::git::remote_url` |
 | 15 | [`http.md`](modules/http.md) | 19 | 11 | `ab::http::build_url`, `ab::http::download_if_modified`, `ab::http::encode_url`, `ab::http::get_json`, `ab::http::get_silent`, `ab::http::is_ok`, `ab::http::response_header`, `ab::http::set_insecure`, `ab::http::set_max_redirects`, `ab::http::set_proxy`, `ab::http::set_retries` |
 | 16 | [`ini.md`](modules/ini.md) | 12 | 7 | `ab::ini::create`, `ab::ini::delete_key`, `ab::ini::delete_section`, `ab::ini::get_section`, `ab::ini::keys`, `ab::ini::load_section`, `ab::ini::sections` |
-| 17 | [`lock.md`](modules/lock.md) | 9 | 4 | `ab::lock::force_release`, `ab::lock::is_held`, `ab::lock::is_stale`, `ab::lock::try_acquire` |
 | 19 | [`math.md`](modules/math.md) | 32 | 25 | `ab::math::average`, `ab::math::bc_calc`, `ab::math::bit_and`, `ab::math::bit_lshift`, `ab::math::bit_not`, `ab::math::bit_or`, `ab::math::bit_rshift`, `ab::math::bit_xor`, `ab::math::ceil_div`, `ab::math::eq`, `ab::math::factors`, `ab::math::ge`, `ab::math::gt`, `ab::math::is_even`, `ab::math::is_negative`, `ab::math::is_odd`, `ab::math::is_positive`, `ab::math::is_prime`, `ab::math::is_zero`, `ab::math::le`, `ab::math::lt`, `ab::math::percent_of`, `ab::math::random_choice`, `ab::math::range`, `ab::math::sign` |
-| 20 | [`mutex.md`](modules/mutex.md) | 9 | 1 | `ab::mutex::acquire_or_fail` |
 | 21 | [`net.md`](modules/net.md) | 26 | 23 | `ab::net::cidr_to_range`, `ab::net::find_free_port`, `ab::net::if_ip`, `ab::net::if_is_up`, `ab::net::if_mac`, `ab::net::ip_in_cidr`, `ab::net::ip_valid`, `ab::net::is_online`, `ab::net::latency`, `ab::net::local_ip`, `ab::net::mx_records`, `ab::net::port_available`, `ab::net::port_pid`, `ab::net::resolve`, `ab::net::resolve_ipv4`, `ab::net::resolve_ipv6`, `ab::net::reverse_resolve`, `ab::net::scan_ports`, `ab::net::txt_records`, `ab::net::url_decode`, `ab::net::url_encode`, `ab::net::url_parse`, `ab::net::wait_for_host` |
 | 22 | [`notify.md`](modules/notify.md) | 8 | 1 | `ab::notify` |
 | 23 | [`path.md`](modules/path.md) | 20 | 18 | `ab::path::absolute`, `ab::path::find_up`, `ab::path::glob`, `ab::path::is_dir`, `ab::path::is_file`, `ab::path::is_same`, `ab::path::is_symlink`, `ab::path::parent`, `ab::path::parts`, `ab::path::path_append`, `ab::path::path_dirs`, `ab::path::path_has`, `ab::path::path_prepend`, `ab::path::realpath`, `ab::path::sibling`, `ab::path::stem`, `ab::path::temp_file`, `ab::path::without_extension` |
@@ -161,6 +177,8 @@ every real function documented, every example executed first.
 | [`json.md`](modules/json.md) | 18 | 2026-12-13 |
 | [`dotenv.md`](modules/dotenv.md) | 12 | 2026-12-13 |
 | [`watch.md`](modules/watch.md) | 11 | 2026-12-13 |
+| [`lock.md`](modules/lock.md) | 9 | 2026-12-16 |
+| [`mutex.md`](modules/mutex.md) | 9 | 2026-12-16 |
 | [`uuid.md`](modules/uuid.md) | 0 (no uuid module — page documents ab::crypto::uuid) | 2026-12-11 |
 
 `uuid.md` deserves a note: there is **no** uuid module in the framework;
@@ -184,7 +202,9 @@ the page correctly documents `ab::crypto::uuid` and
 في تشغيلة 2026-12-14: أُعيد بناء خمس صفحات بالكامل على الـ API الحقيقي
 (‏sys وos وvalidate وstr وtime — كل دالة موثقة وكل مثال منفَّذ قبل النشر،
 مع ترجمة عربية موازية لكل منها بصيغة `.ar.md`)، وأُصلحت الإشارات
-المشتركة المكسورة غير الملتبسة (الجدول أعلاه). تبقى **36 صفحة** في طابور
-إعادة البناء تحمل نحو **390 إشارة شبحية** — الجدول الإنجليزي
-أعلاه هو الجرد الكامل.
+المشتركة المكسورة غير الملتبسة (الجدول أعلاه). وفي تشغيلة 2026-12-16
+(‏2.3.17): أُعيد بناء `lock.md` و`mutex.md` على الـ API الحقيقي مع تنفيذ
+كل مثال (36/36) وتصحيح الأشباح نفسها في الـ wiki والبرنامج التعليمي
+للتزامن. تبقى **33 صفحة** في طابور إعادة البناء تحمل نحو **377 إشارة
+شبحية** — الجدول الإنجليزي أعلاه هو الجرد الكامل.
 

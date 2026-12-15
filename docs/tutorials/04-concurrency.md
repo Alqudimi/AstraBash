@@ -113,12 +113,12 @@ set -euo pipefail
 source astrabash.sh
 
 run_maintenance() {
-  # If maintenance is already running, skip this run
-  if ! ab::lock::try_acquire "maintenance"; then
+  # If maintenance is already running, skip this run (non-blocking single
+  # attempt — try runs the command only when the lock is free)
+  ab::lock::try "maintenance" true || {
     ab::log::info "Maintenance already running — skipping"
-    exit 0
-  fi
-  trap 'ab::lock::release "maintenance"' EXIT
+    return 0
+  }
 
   ab::log::info "Starting maintenance..."
   vacuum_database
@@ -210,9 +210,10 @@ set -euo pipefail
 source astrabash.sh
 
 # Lock named after this script — prevents two instances
+# (acquire with TIMEOUT_S=0: single non-blocking attempt)
 SCRIPT_LOCK="$(basename "$0" .sh)"
 
-if ! ab::lock::try_acquire "${SCRIPT_LOCK}"; then
+if ! ab::lock::acquire "${SCRIPT_LOCK}" 0 2>/dev/null; then
   OWNER="$(ab::lock::owner "${SCRIPT_LOCK}")"
   ab::log::warn "Another instance of ${SCRIPT_LOCK} is running (PID: ${OWNER})"
   exit 0
@@ -268,17 +269,19 @@ ab::log::info "Final count: $(get_counter)"  # → 100
 ```bash
 # List all active locks
 ab::lock::list
-# → deployment (PID 12345, held 30s)
-# → config-reload (PID 12389, held 1s)
+# ── Active Locks ──
+#   deployment                     pid=12345   host=builder-01 [ours]
+#   config-reload                  pid=12389   host=builder-01
 
 # Check if a specific lock is held
-ab::lock::is_held "deployment" && ab::log::warn "Deploy in progress"
+ab::lock::is_locked "deployment" && ab::log::warn "Deploy in progress"
 
 # Get the PID holding a lock
 PID="$(ab::lock::owner "deployment")"
 
-# Force-release a stale lock (use carefully!)
-ab::lock::force_release "stuck-lock"
+# A stale lock (holder provably dead) is recovered automatically by the
+# next acquire under the claim protocol — there is no force-release API:
+# a lock held by a LIVE process must never be removed behind its owner's back.
 ```
 
 ---
@@ -289,9 +292,9 @@ ab::lock::force_release "stuck-lock"
 |---|---|---|
 | Protected section | `ab::lock::with NAME fn` | Simple critical sections |
 | Acquire + release | `acquire` + `trap release` | Complex critical sections |
-| Try once | `ab::lock::try_acquire` | Skip if busy |
+| Try once | `ab::lock::try NAME cmd` | Skip if busy |
 | Wait for other | `ab::mutex::wait NAME` | Coordination |
-| Prevent duplicates | `try_acquire "$(basename $0)"` | Cron jobs |
+| Prevent duplicates | `acquire "$(basename "$0")" 0` | Cron jobs |
 | Parallel + shared | task + lock per write | High-throughput concurrent work |
 
 ---

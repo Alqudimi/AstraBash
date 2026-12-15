@@ -136,14 +136,14 @@ mkdir -p "${AB_LOCK_DIR}"
 ### `ab::lock::acquire`
 
 ```bash
-ab::lock::acquire NAME [TIMEOUT_SECS] [POLL_INTERVAL_SECS]
+ab::lock::acquire NAME [TIMEOUT_SECS]
 ```
 
 Acquires the lock named `NAME`. Blocks until acquired or until `TIMEOUT_SECS` expires.
 
 - `NAME` — any string identifying the resource
-- `TIMEOUT_SECS` — how long to wait (default: 30 seconds)
-- `POLL_INTERVAL_SECS` — how often to retry (default: 0.1 seconds)
+- `TIMEOUT_SECS` — how long to wait (default: 10 seconds, `AB_LOCK_DEFAULT_TIMEOUT`). `0` = single non-blocking attempt.
+- The polling interval is configured with the `AB_LOCK_POLL_INTERVAL` environment variable (default: `0.05` seconds), not as an argument.
 
 Returns: 0 on success, 1 on timeout
 
@@ -163,33 +163,32 @@ fi
 ab::lock::release NAME
 ```
 
-Releases the lock. Removes the lock directory.
+Releases the lock. Only the process that acquired the lock may release it: the release verifies BOTH the ownership token minted at acquire time AND the owner's real PID (`BASHPID`). A release that fails either proof is refused with a `[lock] WARN` and returns 1 — a freshly re-created foreign directory is never deleted.
 
-Returns: 0 always (no-op if lock is not held)
+Returns: 0 if released, 1 if refused (lock not owned by this process)
 
-### `ab::lock::try_acquire`
+### `ab::lock::try`
 
 ```bash
-ab::lock::try_acquire NAME
+ab::lock::try NAME CMD [ARGS...]
 ```
 
-Attempts to acquire without waiting. Returns immediately.
+Attempts to acquire without waiting (a single attempt, like `acquire NAME 0`). On success, runs `CMD` under the lock and releases it afterwards; `CMD`'s exit code is propagated. On a held lock, returns 1 immediately without running anything.
 
-Returns: 0 if acquired, 1 if already locked
+Returns: CMD's exit code if the lock was acquired, 1 if the lock was held
 
 ```bash
-if ab::lock::try_acquire "resource"; then
-  do_work
-  ab::lock::release "resource"
+if ab::lock::try "resource" do_work; then
+  ab::log::info "work done under lock"
 else
   ab::log::info "Resource busy — skipping"
 fi
 ```
 
-### `ab::lock::is_held`
+### `ab::lock::is_locked`
 
 ```bash
-ab::lock::is_held NAME
+ab::lock::is_locked NAME
 ```
 
 Checks if the lock is currently held by any process.
@@ -197,7 +196,7 @@ Checks if the lock is currently held by any process.
 Returns: 0 if held, 1 if free
 
 ```bash
-if ab::lock::is_held "deploy_prod"; then
+if ab::lock::is_locked "deploy_prod"; then
   ab::log::warn "Deployment already in progress"
   exit 1
 fi
@@ -206,20 +205,22 @@ fi
 ### `ab::lock::with`
 
 ```bash
-ab::lock::with NAME [TIMEOUT_SECS] -- COMMAND [ARGS...]
+ab::lock::with NAME CMD [ARGS...]
+ab::lock::with_timeout TIMEOUT_SECS NAME CMD [ARGS...]
 ```
 
 Acquires the lock, runs the command, then releases. The lock is always released even if
-`COMMAND` fails — RAII-style.
+`COMMAND` fails — RAII-style — and `COMMAND`'s exit code is propagated. `with` uses the
+default timeout; `with_timeout` takes the acquire timeout as its first argument.
 
 ```bash
 # Lock is automatically released whether write_data succeeds or fails
-ab::lock::with "report_file" 30 -- bash -c '
+ab::lock::with "report_file" bash -c '
   echo "New data" >> /var/log/report.txt
 '
 
-# With a function:
-ab::lock::with "critical_section" 10 -- do_critical_work arg1 arg2
+# With a function and a 10-second acquire timeout:
+ab::lock::with_timeout 10 "critical_section" do_critical_work arg1 arg2
 ```
 
 ### `ab::lock::list`
@@ -228,24 +229,14 @@ ab::lock::with "critical_section" 10 -- do_critical_work arg1 arg2
 ab::lock::list
 ```
 
-Prints all active locks: name, PID, timestamp.
+Prints all active locks: name, owner PID, host, plus an `[ours]` marker for
+locks owned by this process and a `[STALE]` marker for locks whose recorded
+PID no longer exists.
 
 ```
-report_file  12345  2026-05-31T14:30:00Z
-database     12346  2026-05-31T14:30:05Z
-```
-
-### `ab::lock::force_release`
-
-```bash
-ab::lock::force_release NAME
-```
-
-Removes the lock unconditionally, regardless of holder. Use with extreme care.
-
-```bash
-# Emergency: clear a stuck lock (use only when you are certain the holder is dead)
-ab::lock::force_release "stuck_resource"
+── Active Locks ──
+  report_file                     pid=12345   host=builder-01 [ours]
+  database                        pid=12346   host=builder-01 [STALE]
 ```
 
 ### `ab::lock::cleanup`
@@ -254,9 +245,16 @@ ab::lock::force_release "stuck_resource"
 ab::lock::cleanup
 ```
 
-Releases all locks held by the current process (identified by PID).
+Releases all locks held by the current process (identified by token + PID).
 
-Registered automatically in the EXIT trap, so locks are always cleaned up on process exit.
+Registered automatically in the EXIT trap (`AB_LOCK_AUTO_CLEANUP=1`), so locks are always cleaned up on process exit.
+
+> **Note:** there is intentionally NO force-release that removes a lock
+> unconditionally — that API class is exactly what caused lost critical
+> sections before the token protocol (see the stale-recovery section). A
+> stuck lock whose holder is provably dead is recovered automatically by
+> the claim protocol; a lock held by a live process must never be removed
+> behind its owner's back.
 
 ---
 
@@ -302,14 +300,9 @@ ab::lock::with "resource_name" 30 -- bash -c '
 ### Non-Blocking Lock
 
 ```bash
-# Don't wait — skip if locked
-if ! ab::lock::try_acquire "optional_work"; then
+# Don't wait — skip if locked (try runs the command only when the lock is free)
+ab::lock::try "optional_work" do_work || \
   ab::log::info "Another instance is already running this work — skipping"
-  exit 0
-fi
-# Lock acquired — do work
-do_work
-ab::lock::release "optional_work"
 ```
 
 ### Deployment Pattern
@@ -318,7 +311,7 @@ ab::lock::release "optional_work"
 # Prevent concurrent deployments to the same environment
 LOCK_NAME="deploy_${ENVIRONMENT}"
 
-if ! ab::lock::try_acquire "${LOCK_NAME}"; then
+if ! ab::lock::acquire "${LOCK_NAME}" 0 2>/dev/null; then
   ab::log::fatal "Another deployment to ${ENVIRONMENT} is already running"
 fi
 
@@ -417,7 +410,7 @@ source astrabash.sh && ab::lock::acquire "test" 60
 echo "PID $$ holds lock"
 
 # In terminal 2 (same AB_LOCK_DIR):
-source astrabash.sh && ab::lock::is_held "test" && echo "lock is held"
+source astrabash.sh && ab::lock::is_locked "test" && echo "lock is held"
 # → should print "lock is held"
 ```
 
@@ -503,17 +496,13 @@ On tmpfs (`/tmp`), this is the fastest. On networked filesystems (NFS), it can b
 ab::lock::list
 
 # Check a specific lock
-ab::lock::is_held "my_resource" && echo "locked" || echo "free"
+ab::lock::is_locked "my_resource" && echo "locked" || echo "free"
 
 # Who holds the lock?
-cat "${AB_LOCK_DIR}/my_resource.lock/pid"
+ab::lock::owner "my_resource"
 
 # How long has it been held?
-cat "${AB_LOCK_DIR}/my_resource.lock/timestamp"
-
-# From CLI
-bash bin/ab lock list       # list all locks
-bash bin/ab lock status     # overall lock subsystem status
+cat "${AB_LOCK_DIR}/my_resource/ts"   # acquisition epoch in milliseconds
 ```
 
 ---

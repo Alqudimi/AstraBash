@@ -1,30 +1,31 @@
 # lock — File-Based Mutex
 
-The `lock` module provides POSIX-atomic mutual exclusion using `mkdir(2)`. It prevents race conditions between multiple shell processes accessing shared resources.
+The `lock` runtime subsystem provides POSIX-atomic mutual exclusion using `mkdir(2)`. It prevents race conditions between multiple shell processes accessing shared resources. Ownership is enforced with a per-lock **token** plus the owner's **real PID** (`BASHPID`), so a lock can only ever be released by the process that acquired it.
 
 ```bash
-ab::import lock
+ab::import lock   # or: source runtime/lock.sh directly in fast boot mode
 ```
 
 ---
 
 ## Core API
 
-### `ab::lock::acquire NAME [TIMEOUT] [MAX_TRIES]`
+### `ab::lock::acquire NAME [TIMEOUT_S]`
 
-Acquire a named lock. Blocks until the lock is available or timeout is reached.
+Acquire a named lock. Blocks until the lock is available or the timeout expires.
 
 | Parameter | Default | Description |
 |---|---|---|
 | `NAME` | required | Lock identifier |
-| `TIMEOUT` | `30` | Seconds to wait |
-| `MAX_TRIES` | derived | Max poll attempts |
+| `TIMEOUT_S` | `10` (`AB_LOCK_DEFAULT_TIMEOUT`) | Seconds to wait. `0` = single non-blocking attempt |
+
+Returns 0 on success, 1 on timeout.
 
 ```bash
-# Acquire with default 30s timeout
+# Acquire with the default timeout (10s)
 ab::lock::acquire "my-resource"
 
-# Acquire with 60s timeout
+# Acquire with a 60s timeout
 ab::lock::acquire "deployment" 60
 
 # Do critical work
@@ -35,17 +36,26 @@ restart_service
 ab::lock::release "my-resource"
 ```
 
+```bash
+# TIMEOUT_S=0: single attempt, never blocks (flock -n semantics).
+# On a held lock this returns 1 immediately instead of spinning.
+ab::lock::acquire "my-resource" 0 || echo "busy — skipping"
+```
+
 ### `ab::lock::release NAME`
 
-Release a named lock.
+Release a named lock. Two ownership proofs are required; anything else is refused with a `[lock] WARN` on stderr and rc=1:
+
+1. **Token match** — the random token this process minted at acquire time. A freshly re-created foreign directory carries a different token and can never be deleted by our release.
+2. **PID match** — the recorded owner PID must equal this process's `BASHPID` (`${BASHPID:-${$}}`). This closes cross-process release through subshell token inheritance.
 
 ```bash
 ab::lock::release "my-resource"
 ```
 
-### `ab::lock::with NAME FUNCTION [ARGS...]`
+### `ab::lock::with NAME CMD [ARGS...]`
 
-Acquire lock, run FUNCTION, then release — automatically, even on failure.
+Acquire lock, run CMD, then release — automatically, even when CMD fails. CMD's exit code is propagated.
 
 ```bash
 # This is the safest pattern — lock is always released
@@ -54,23 +64,30 @@ ab::lock::with "db-migration" run_migration
 # With arguments
 ab::lock::with "file-write" write_to_file "/tmp/output.txt" "data"
 
-# With inline code using eval
+# With a shell snippet
 ab::lock::with "counter" bash -c '
   COUNT=$(cat /tmp/count.txt 2>/dev/null || echo 0)
   echo $(( COUNT + 1 )) > /tmp/count.txt
 '
 ```
 
-### `ab::lock::try_acquire NAME`
+### `ab::lock::with_timeout TIMEOUT_S NAME CMD [ARGS...]`
 
-Try to acquire without blocking. Returns 0 on success, 1 if already held.
+Like `ab::lock::with`, with an explicit timeout for the acquire phase.
 
 ```bash
-if ab::lock::try_acquire "fast-resource"; then
-  do_work
-  ab::lock::release "fast-resource"
+ab::lock::with_timeout 5 "deploy" deploy_app || echo "could not lock within 5s"
+```
+
+### `ab::lock::try NAME CMD [ARGS...]`
+
+Non-blocking: attempt the lock **immediately** (single attempt, no wait). Returns 1 if the lock is held — CMD is not run. On success, CMD runs under the lock and the lock is released afterwards; CMD's exit code is propagated.
+
+```bash
+if ab::lock::try "fast-resource" do_work; then
+  echo "work done under lock"
 else
-  ab::log::info "Resource busy — skipping"
+  echo "Resource busy — skipping"
 fi
 ```
 
@@ -78,60 +95,76 @@ fi
 
 ## Checking Lock State
 
-### `ab::lock::is_held NAME`
+### `ab::lock::is_locked NAME`
 
-Exit 0 if lock is currently held by any process.
+Exit 0 if the lock is currently held by any process.
 
 ```bash
-if ab::lock::is_held "deployment"; then
-  ab::log::warn "A deployment is already in progress"
+if ab::lock::is_locked "deployment"; then
+  echo "A deployment is already in progress"
 fi
 ```
 
 ### `ab::lock::owner NAME`
 
-Print the PID of the process holding the lock.
+Print the PID of the process holding the lock (empty string if free).
 
 ```bash
 PID="$(ab::lock::owner "deployment")"
-ab::log::info "Lock held by PID: ${PID}"
+echo "Lock held by PID: ${PID}"
 ```
 
 ### `ab::lock::list`
 
-List all currently held locks.
+List all currently active locks with owner PID, host and a stale marker.
 
 ```bash
 ab::lock::list
-# → deployment (PID: 12345)
-# → db-migration (PID: 12389)
+# ── Active Locks ──
+#   deployment                     pid=12345   host=builder-01 [ours]
+#   db-migration                   pid=12389   host=builder-01 [STALE]
+```
+
+### `ab::lock::cleanup`
+
+Release every lock owned by this process. Installed as an EXIT trap by default (`AB_LOCK_AUTO_CLEANUP=1`); safe to call manually as well.
+
+```bash
+trap 'ab::lock::cleanup' EXIT
 ```
 
 ---
 
 ## Stale Lock Recovery
 
-AstraBash lock files store the owner's PID. If the owner process dies, the lock becomes stale. The acquire function automatically detects and removes stale locks:
+Lock directories record the owner's PID. If that process dies, the lock becomes stale and acquire recovers it automatically — under a protocol that can never destroy a live holder's lock:
+
+```text
+1. The pid file must name a DEAD process (a live holder is never touched).
+2. The directory must be at least 2 seconds old (grace period).
+3. The stale dir is claimed by an ATOMIC RENAME to a private .dead.*
+   tombstone, then RE-VERIFIED inside the tomb before removal: two
+   contenders that both saw the same dead lock cannot double-recover —
+   one rename wins, the loser retries mkdir. If the claimed tomb turns
+   out to hold a live holder's dir, it is restored untouched.
+```
 
 ```bash
-# Automatic: stale lock from dead process is auto-cleared before blocking
+# Automatic: a stale lock from a dead process is cleared before blocking
 ab::lock::acquire "my-lock"
-
-# Manual: force-remove a stale lock
-ab::lock::force_release "my-lock"
-
-# Check if a lock is stale (held by a dead process)
-ab::lock::is_stale "my-lock"
+ab::lock::release "my-lock"
 ```
 
-**How stale detection works:**
-```bash
-# When acquiring a held lock, AstraBash does:
-# 1. Read PID from lock file
-# 2. kill -0 ${PID}  → check if process still exists
-# 3. If kill -0 fails → process is dead → lock is stale
-# 4. rm -rf the lock dir → lock is now free
-```
+### Orphaned tombstone sweep
+
+A process that dies between the rename-claim and the final `rm -rf` leaves its `.dead.*` tombstone behind. Tombstones never sit on a lock path, but they accumulate in a shared `/tmp` — so acquire sweeps them periodically:
+
+| Variable | Default | Description |
+|---|---|---|
+| `AB_LOCK_TOMBSTONE_TTL_S` | `3600` | Tombstones older than this are removed |
+| `AB_LOCK_SWEEP_INTERVAL_S` | `60` | At most one sweep per process per interval |
+
+The sweep is best-effort and silent: it never aborts an acquire and never touches fresh tombstones.
 
 ---
 
@@ -139,7 +172,7 @@ ab::lock::is_stale "my-lock"
 
 ### `AB_LOCK_DIR`
 
-Directory where lock files are created (default: `/tmp/astrabash.locks`).
+Directory where lock directories are created (default: `/tmp/astrabash.locks`).
 
 ```bash
 export AB_LOCK_DIR="/var/run/myapp/locks"
@@ -148,11 +181,19 @@ source astrabash.sh
 
 ### `AB_LOCK_POLL_INTERVAL`
 
-Polling interval in milliseconds (default: `100`).
+Polling interval in **seconds** used while waiting for a held lock (default: `0.05`).
 
 ```bash
-export AB_LOCK_POLL_INTERVAL=50   # poll more frequently
+export AB_LOCK_POLL_INTERVAL=0.02   # poll more frequently
 ```
+
+### `AB_LOCK_DEFAULT_TIMEOUT`
+
+Default acquire timeout in seconds (default: `10`).
+
+### `AB_LOCK_AUTO_CLEANUP`
+
+`1` (default) installs an EXIT trap that releases all locks owned by the process on exit.
 
 ---
 
@@ -165,12 +206,14 @@ export AB_LOCK_POLL_INTERVAL=50   # poll more frequently
 set -euo pipefail
 source astrabash.sh
 
-# Prevent two instances of this script running simultaneously
-if ! ab::lock::try_acquire "$(basename "$0")"; then
+LOCK_NAME="$(basename "$0")"
+
+# Non-blocking single attempt: exit quietly if another instance runs.
+if ! ab::lock::acquire "${LOCK_NAME}" 0 2>/dev/null; then
   echo "Another instance is already running. Exiting."
   exit 0
 fi
-trap 'ab::lock::release "$(basename "$0")"' EXIT
+trap 'ab::lock::release "${LOCK_NAME}"' EXIT
 
 # ... rest of script
 ```
@@ -196,24 +239,12 @@ wait
 cat /tmp/counter.txt  # → 10 (guaranteed, no lost updates)
 ```
 
-### Protected Log Writing
-
-```bash
-log_to_shared_file() {
-  local msg="$1"
-  local logfile="/var/log/shared.log"
-  ab::lock::with "shared-log" bash -c "echo '[$(date)] ${msg}' >> ${logfile}"
-}
-
-# Multiple processes can call this concurrently — no interleaved lines
-```
-
 ### Timeout Handling
 
 ```bash
-# Fail fast if lock is not available within 5 seconds
+# Fail fast if the lock is not available within 5 seconds
 if ! ab::lock::acquire "critical-resource" 5 2>/dev/null; then
-  ab::log::error "Could not acquire lock in 5s — another process may be hung"
+  echo "Could not acquire lock in 5s — another process may be hung" >&2
   exit 1
 fi
 
@@ -230,10 +261,12 @@ Both provide mutual exclusion, but for different use cases:
 | Feature | `lock` | `mutex` |
 |---|---|---|
 | Scope | Cross-process (any PIDs) | Cross-process |
-| API level | Low-level (acquire/release) | Higher-level (with/try/wait) |
-| Stale detection | Yes | Yes |
-| Use when | Simple critical sections | Named mutex patterns, timeout loops |
-| Module | `lock` (runtime subsystem) | `mutex` (module) |
+| API level | Low-level (acquire/release) | Higher-level (with/try_acquire/wait) |
+| Ownership proof | token + PID | token + PID |
+| Stale detection | Yes (claim protocol) | Yes (claim protocol) |
+| Scoped execution | `with` / `with_timeout` / `try` | `with` (timeout arg) |
+| `wait` without acquiring | No | Yes |
+| Module | runtime subsystem | `modules/mutex` (independent implementation, same protocol) |
 
 ---
 
@@ -248,18 +281,28 @@ Process A         Process B
   │  SUCCEED        │  FAIL
   │                 ├─ poll & wait
   │  do work        │
-  ├─ rmdir lock_dir │
+  ├─ release        │
   │                 ├─ mkdir lock_dir
   │                 │  SUCCEED
   │                 ├─ do work
-  │                 ├─ rmdir lock_dir
+  │                 ├─ release
+```
+
+The lock directory layout:
+
+```
+${AB_LOCK_DIR}/<name>/
+  .token   ← random ownership token (the release proof)
+  pid      ← owner's real PID (BASHPID) — stale-recovery input
+  host     ← owner's hostname
+  ts       ← acquisition timestamp (ms)
 ```
 
 ---
 
 ## See Also
 
-- [mutex module](../index.md#mutex) — higher-level mutex API
-- [task module](../index.md#task) — async tasks that often need locking
+- [mutex module](mutex.md) — higher-level mutex API (independent implementation, same ownership protocol)
+- [task module](task.md) — async tasks that often need locking
 - [Lock Subsystem wiki](../../wiki/Lock-Subsystem) — in-depth internals
 - [AstraBash lock patterns skill](../../.agents/skills/astrabash-lock-patterns) — advanced patterns
