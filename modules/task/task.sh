@@ -86,14 +86,26 @@ _ab_task_new_id() {
     fi
     holder_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
     if [[ "${holder_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${holder_pid}" 2>/dev/null; then
-      # Holder is provably dead. Claim the dir by ATOMIC RENAME before
-      # removal — two contenders that both saw it dead cannot both rm -rf
-      # it (one rename wins, the loser retries mkdir); a bare rm -rf here
-      # could delete a FRESH directory created in between by a winner of
-      # a concurrent steal (same class of race fixed in runtime/lock.sh
-      # 2.3.15).
-      tomb="${lock_dir}.dead.$$.$RANDOM$RANDOM"
-      mv "${lock_dir}" "${tomb}" 2>/dev/null && rm -rf "${tomb}" 2>/dev/null || true
+      # Holder is provably dead. Claim the dir by ATOMIC RENAME, then
+      # RE-VERIFY inside the tomb — the exact protocol of runtime/lock.sh
+      # 2.3.16. Our dead-holder observation was made against the PATH, not
+      # the directory: between that cat(1) and the mv below, another
+      # contender may have tombstoned the dir we observed and a new winner
+      # may have recreated a FRESH directory at the same path. A bare
+      # rm -rf on the path would then destroy a live winner's lock and put
+      # two contenders inside the counter critical section (duplicate ids).
+      # One rename wins; the loser retries mkdir. If the claimed tomb turns
+      # out to hold a LIVE holder's dir that slipped through the window, it
+      # is restored so the holder can release normally.
+      tomb="${lock_dir}.dead.${BASHPID:-${$}}.$RANDOM$RANDOM"
+      if mv "${lock_dir}" "${tomb}" 2>/dev/null; then
+        tomb_pid="$(cat "${tomb}/pid" 2>/dev/null || printf '')"
+        if [[ "${tomb_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${tomb_pid}" 2>/dev/null; then
+          rm -rf "${tomb}" 2>/dev/null || true
+        else
+          mv "${tomb}" "${lock_dir}" 2>/dev/null || rm -rf "${tomb}" 2>/dev/null || true
+        fi
+      fi
       continue
     fi
     sleep 0.01 2>/dev/null || true
