@@ -59,6 +59,17 @@ AB_LOCK_DIR="${AB_LOCK_DIR:-/tmp/astrabash.locks}"
 AB_LOCK_POLL_INTERVAL="${AB_LOCK_POLL_INTERVAL:-0.05}"
 AB_LOCK_DEFAULT_TIMEOUT="${AB_LOCK_DEFAULT_TIMEOUT:-10}"
 
+# Orphaned-tombstone housekeeping (2.3.17): a process that dies between the
+# mv-claim and the rm -rf leaves its `.dead.*` tombstone in AB_LOCK_DIR
+# forever. Tombstones are harmless to correctness (they never sit on a lock
+# path), but they accumulate in a shared /tmp. `_ab_lock_sweep_tombstones`
+# deletes tombstones older than AB_LOCK_TOMBSTONE_TTL_S (default 1h) and is
+# throttled to at most one sweep per process per AB_LOCK_SWEEP_INTERVAL_S
+# (default 60s) so the hot acquire() path pays nothing in steady state.
+AB_LOCK_TOMBSTONE_TTL_S="${AB_LOCK_TOMBSTONE_TTL_S:-3600}"
+AB_LOCK_SWEEP_INTERVAL_S="${AB_LOCK_SWEEP_INTERVAL_S:-60}"
+_AB_LOCK_LAST_SWEEP_S=0
+
 # Track locks acquired by this process for cleanup
 ab::compat::declare_array _AB_LOCK_OWNED
 # Ownership tokens per lock name (v3): the release proof minted at
@@ -85,9 +96,51 @@ _ab_lock_dir() {
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
+# Internal: filesystem mtime of a lock dir in epoch seconds (0 = unknown).
+# GNU stat first, BSD stat second — both failures mean "skip this entry".
+# ---------------------------------------------------------------------------
+_ab_lock_dir_mtime_s() {
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0'
+}
+
+# ---------------------------------------------------------------------------
+# Internal: delete orphaned .dead.* tombstones older than the TTL.
+# Best-effort by contract: any failure is non-fatal and silent — sweeping is
+# housekeeping and must never break an acquire() under set -e. Fresh
+# tombstones (age < TTL) are never touched, so a claim that is mid-recovery
+# (mv done, rm pending) cannot be pulled out from under its claimer.
+# ---------------------------------------------------------------------------
+_ab_lock_sweep_tombstones() {
+  local now_s mtime_s entry age
+  now_s="$(date +%s 2>/dev/null || printf '0')"
+  if [[ ! "${now_s}" =~ ^[0-9]+$ ]] || (( now_s == 0 )); then
+    return 0
+  fi
+  if (( now_s - _AB_LOCK_LAST_SWEEP_S < AB_LOCK_SWEEP_INTERVAL_S )); then
+    return 0
+  fi
+  _AB_LOCK_LAST_SWEEP_S="${now_s}"
+  for entry in "${AB_LOCK_DIR}"/.dead.*; do
+    [[ -d "${entry}" ]] || continue
+    mtime_s="$(_ab_lock_dir_mtime_s "${entry}")"
+    if [[ ! "${mtime_s}" =~ ^[0-9]+$ ]] || (( mtime_s == 0 )); then
+      continue
+    fi
+    age=$(( now_s - mtime_s ))
+    if (( age >= AB_LOCK_TOMBSTONE_TTL_S )); then
+      rm -rf "${entry}" 2>/dev/null || true
+    fi
+  done
+  return 0
+}
+
+# ---------------------------------------------------------------------------
 # ab::lock::acquire LOCK_NAME [TIMEOUT_S]
 # Blocks until lock is acquired or timeout expires.
 # Returns 0 on success, 1 on timeout.
+# TIMEOUT_S=0 means "single attempt, never block" (flock -n semantics): the
+# first failed mkdir goes straight to the timeout branch. That is what makes
+# ab::lock::try non-blocking; see the timeout-check comment below.
 # ---------------------------------------------------------------------------
 ab::lock::acquire() {
   local name="$1" timeout="${2:-${AB_LOCK_DEFAULT_TIMEOUT}}"
@@ -95,6 +148,10 @@ ab::lock::acquire() {
   lock_dir="$(_ab_lock_dir "${name}")"
 
   mkdir -p "${AB_LOCK_DIR}" 2>/dev/null || true
+
+  # Periodic housekeeping: sweep orphaned tombstones (throttled — see the
+  # config block). Best-effort: a sweep failure must never abort acquire().
+  _ab_lock_sweep_tombstones 2>/dev/null || true
 
   # Ownership token minted by THIS process — the release proof. It must
   # be unguessable across processes: date + pid + $RANDOM is enough
@@ -171,8 +228,15 @@ ab::lock::acquire() {
       continue
     fi
 
-    # Timeout check — pure-bash integer arithmetic (elapsed tracked in centiseconds)
-    if ((timeout > 0 && elapsed_cs >= timeout * 100)); then
+    # Timeout check — pure-bash integer arithmetic (elapsed tracked in
+    # centiseconds). The `timeout > 0` guard MUST NOT gate this branch:
+    # with TIMEOUT_S=0 the very first failed attempt must time out
+    # (0 >= 0*100), because ab::lock::try is documented as "attempt
+    # immediately, return 1 if not available". Gating on timeout > 0 made
+    # try() spin forever while a live holder owned the lock (observed:
+    # probe killed by an external 3s timeout instead of returning 1 in
+    # milliseconds) — fixed 2.3.17.
+    if ((elapsed_cs >= timeout * 100)); then
       if ab::compat::function_exists "ab::error::throw"; then
         ab::error::throw "${AB_ERR_TIMEOUT:-ERR_TIMEOUT}" \
           "Failed to acquire lock '${name}' after ${timeout}s"
@@ -272,7 +336,10 @@ ab::lock::with() {
   ab::lock::acquire "${name}" "${AB_LOCK_DEFAULT_TIMEOUT}" || return $?
   local rc=0
   "$@" || rc=$?
-  ab::lock::release "${name}"
+  # || true: release only refuses when ownership proofs fail, which cannot
+  # happen for a lock we just acquired — but if it ever does, the caller's
+  # set -e must not be killed mid-wrapper and CMD's exit code must survive.
+  ab::lock::release "${name}" || true
   return "${rc}"
 }
 
@@ -286,7 +353,7 @@ ab::lock::with_timeout() {
   ab::lock::acquire "${name}" "${timeout}" || return $?
   local rc=0
   "$@" || rc=$?
-  ab::lock::release "${name}"
+  ab::lock::release "${name}" || true
   return "${rc}"
 }
 
@@ -297,10 +364,12 @@ ab::lock::with_timeout() {
 ab::lock::try() {
   local name="$1"
   shift
+  # timeout=0 → single mkdir attempt, immediate rc=1 when held (see the
+  # timeout-check comment in acquire for the 2.3.17 regression note).
   ab::lock::acquire "${name}" 0 2>/dev/null || return 1
   local rc=0
   "$@" || rc=$?
-  ab::lock::release "${name}"
+  ab::lock::release "${name}" || true
   return "${rc}"
 }
 
