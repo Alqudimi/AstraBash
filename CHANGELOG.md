@@ -6,6 +6,52 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.18] — 2026-12-16
+
+### Fixed
+- **Concurrent writers lost increments under load: an exiting process's
+  EXIT trap deleted the shared lock base directory out from under every
+  concurrent poller (CI-confirmed: `test_stress`/`test_lock` failed on
+  ubuntu-latest with `expected=5 got=4` + `release refused` warnings,
+  while passing locally).** `ab::lock::cleanup` ended with
+  `rmdir "${AB_LOCK_DIR}"` — between one holder's release and the next
+  contender's mkdir the shared base dir is transiently EMPTY, so the
+  first writer to exit removed it; every still-polling contender's
+  `mkdir "${lock_dir}"` then failed ENOENT for the WHOLE timeout (its
+  `mkdir -p` ran only once, at acquire entry). Instrumented journal
+  proof: `poll-mkdir-fail ... dir_exists=no` repeated for the full
+  timeout → mass `ERR_TIMEOUT` → writers killed by `set -e` before
+  incrementing. The `rmdir` is removed: the base dir is a shared
+  resource with no safe owner; `mkdir -p` on acquire re-creates it
+  cheaply. A/B on one pinned CPU: a2311ee's lock.sh fails 5/5 rounds
+  of the faithful 5-writer harness; 2.3.18 is clean 25/25.
+- **Acquire now re-asserts the base dir on EVERY poll attempt**
+  (`mkdir -p "${AB_LOCK_DIR}"` inside the loop): self-healing against
+  ANY external removal of the shared parent, not just our own historical
+  trap — a contender whose parent vanishes mid-poll acquires normally
+  instead of timing out. (+2 regression tests: cleanup keeps the base
+  dir; contender self-heals after `rm -rf AB_LOCK_DIR` mid-poll.)
+- **The 2-second recovery grace was bypassable — it protected nothing
+  in exactly the windows it exists for (journal-confirmed).** The grace
+  compared the ts FILE's content (`ts_now - ts_own >= 2000`); when the
+  ts file was unreadable, `ts_own=0` made the comparison ALWAYS true.
+  During the owner's own `rm -rf` teardown the ts file unlinks before
+  the dir does, so a dir being released could be claimed for recovery
+  while its holder was mid-release (`recovery-dead-pid ... ts_own=0`
+  in the journal). Second grain additionally truncated a 1.1 s old dir
+  to an age of 2. The grace now uses the DIR's mtime at MILLISECOND
+  grain (GNU `date -r` first, stat seconds ×1000 fallback); an
+  unreadable mtime skips recovery that poll — conservative. (+2
+  regression tests: fresh dir with dead pid survives a 1 s timeout;
+  the aged dir is recovered, acquired and releasable after the grace.)
+
+### Notes
+- This release exists because 2.3.17's CI run exposed the two latent
+  lock bugs above (both pre-date 2.3.17 — a2311ee reproduced them 5/5
+  under the same harness; its single green CI run was luck). No API
+  changes: the `lock` public surface, the token+pid release protocol
+  and the tombstone claim protocol are byte-identical in behavior.
+
 ## [2.3.17] — 2026-12-16
 
 ### Fixed
