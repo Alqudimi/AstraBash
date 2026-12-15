@@ -6,6 +6,58 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.20] — 2026-12-16
+
+### Fixed
+- **`ab::assert::suite_begin` printed its color constants as literal
+  `\033[1m` text instead of real ESC bytes.** The suite header went
+  through `printf '%b%s%b%s%b'` — the bold/reset constants (which hold
+  literal `\033…` strings by design) were mapped to the two `%s`
+  conversion slots, so every nested-suite header polluted output with
+  visible escape text and printed no styling. The constants now go
+  through `%b` (escape interpreter). Found by doc verification while
+  rebuilding `docs/api/modules/assert.md`; captured byte-for-byte before
+  and after with `od -c`. 8 regression assertions added to
+  `tests/modules/test_assert.sh` (no literal backslash-033, real
+  `ESC[1m`/`ESC[0m` bytes present, nested indentation matches depth,
+  stack fully popped, `test` propagates rc without recording counters).
+
+### Documentation
+- **`docs/api/modules/ansi.md` rebuilt on the real API** (rebuild queue
+  entry #1): all 30 exported functions documented with byte-exact
+  sequences captured via `od -c` (cursor movement/visibility, erase,
+  scroll, 7 attributes, named/256/truecolor colors with the full
+  17-name table, `strip`, `supports_color`, `color_depth`), the
+  TTY-awareness split (emitters vs composers) explained, and 2 complete
+  runnable examples. The page had documented a fictional API of 15
+  names (`color`, `style`, `wrap`, `esc`, `csi`, `raw`, `is_tty`,
+  `cols`, `rows`, `size`, `cursor_to`, `clear_line`, `clear_screen`,
+  `clear_to_end_of_line`, `clear_to_start_of_line`). Arabic parallel
+  page `ansi.ar.md` added.
+- **`docs/api/modules/assert.md` rebuilt on the real API** (rebuild
+  queue entry #2): all 36 exported functions documented — the
+  name-first counting model, 14 value assertions, `true`/`false`,
+  7 file/command assertions, suites (with the real indentation
+  contract), `test` rc-propagation semantics, skip/TODO markers,
+  `report` rc = failure count, TAP v13 output shape, bail/verbose
+  modes — plus 3 complete runnable examples (self-contained quick
+  start, mock-app CLI test, strict CI mode). The page had documented
+  12 ghost functions. Arabic parallel page `assert.ar.md` added.
+  Arabic API pages now total 9.
+- **Verification committed with the docs**: `scripts/verify_ansi_assert_docs.sh`
+  (114 assertions — every byte sequence, rc and counter claim on the
+  four pages) and `scripts/execute_doc_examples.sh` (extracts the
+  complete-script examples from the pages and runs them, with
+  signature gates so a layout change cannot produce a false pass).
+  All 6 examples pass as published.
+- **`docs/api/accuracy-audit.md` updated**: ansi/assert moved from the
+  rebuild queue to the fixed table; queue is now 31 pages / 350 real
+  ghost references (91 of the 441 scanner tokens are intentional
+  warnings). Duplicate `schema.ar.md` nav entry removed from
+  `mkdocs.yml`; the two new Arabic pages added to the nav.
+
+---
+
 ## [2.3.19] — 2026-12-16
 
 ### Fixed

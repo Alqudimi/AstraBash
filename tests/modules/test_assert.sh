@@ -119,6 +119,43 @@ ab::assert::suite_end
 [[ "$(ab::assert::passed)" -eq 1 ]] && _outer_ok "suite wraps test" || _outer_fail "suite wraps test"
 
 # ---------------------------------------------------------------------------
+printf '\n\033[1;33m── Suite header escape correctness ──\033[0m\n'
+
+# Regression (2.3.20): suite_begin printed its color constants through
+# printf %s, so terminals received the literal text "\033[1m" instead of
+# real ESC bytes. The constants hold literal \033 text and must go through %b.
+ab::assert::reset
+suite_out="$(ab::assert::suite_begin "Reg suite")"
+[[ "${suite_out}" != *"\\033"* ]] &&
+  _outer_ok "suite_begin: no literal backslash-033 text" ||
+  _outer_fail "suite_begin: no literal backslash-033 text"
+[[ "${suite_out}" == *$'\033[1m'* ]] &&
+  _outer_ok "suite_begin: real ESC[1m bold byte present" ||
+  _outer_fail "suite_begin: real ESC[1m bold byte present"
+[[ "${suite_out}" == *$'\033[0m'* ]] &&
+  _outer_ok "suite_begin: real ESC[0m reset byte present" ||
+  _outer_fail "suite_begin: real ESC[0m reset byte present"
+ab::assert::suite_end
+
+# Nested suites indent by depth: depth 1 flush-left, depth 2 two spaces.
+nested_out="$(ab::assert::suite_begin "Outer"; ab::assert::suite_begin "Inner")"
+[[ "${nested_out}" == $'\n\033[1mOuter\033[0m\n\n  \033[1mInner\033[0m' ]] &&
+  _outer_ok "suite_begin: nested indentation matches depth" ||
+  _outer_fail "suite_begin: nested indentation matches depth"
+ab::assert::suite_end
+ab::assert::suite_end
+[[ "${#_AB_ASSERT_SUITE_STACK[@]}" -eq 0 ]] &&
+  _outer_ok "suite_end: stack fully popped" ||
+  _outer_fail "suite_end: stack fully popped"
+
+# ab::assert::test propagates the command rc but records nothing by itself.
+ab::assert::reset
+(ab::assert::test "failing block" false) >/dev/null 2>&1 && _test_rc=0 || _test_rc=$?
+[[ "${_test_rc}" -ne 0 && "$(ab::assert::passed)" -eq 0 && "$(ab::assert::failed)" -eq 0 ]] &&
+  _outer_ok "test: propagates rc without recording counters" ||
+  _outer_fail "test: propagates rc without recording counters" "rc!=0,p=0,f=0" "rc=${_test_rc},p=$(ab::assert::passed),f=$(ab::assert::failed)"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;33m── Skip / TODO ──\033[0m\n'
 
 ab::assert::reset

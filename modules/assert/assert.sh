@@ -315,7 +315,9 @@ ab::assert::suite_begin() {
   local indent=""
   local i
   for ((i = 1; i < _AB_ASSERT_SUITE_DEPTH; i++)); do indent+="  "; done
-  printf '\n%b%s%b%s%b\n' "${indent}" "${_ASSERT_BOLD}" "${name}" "${_ASSERT_RESET}" ""
+  # The color constants hold literal \033 text — they must go through %b
+  # (escape interpreter), not %s (which would print the raw backslash text).
+  printf '\n%b%b%s%b%b\n' "${indent}" "${_ASSERT_BOLD}" "${name}" "${_ASSERT_RESET}" ""
 }
 
 ab::assert::suite_end() {

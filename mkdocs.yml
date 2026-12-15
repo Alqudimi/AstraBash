@@ -188,7 +188,6 @@ nav:
       - assert: api/modules/assert.md
       - semver: api/modules/semver.md
       - schema: api/modules/schema.md
-      - schema بالعربية: api/modules/schema.ar.md
     - Config:
       - config: api/modules/config.md
       - time: api/modules/time.md
@@ -209,6 +208,8 @@ nav:
       - time بالعربية: api/modules/time.ar.md
       - schema بالعربية: api/modules/schema.ar.md
       - log بالعربية: api/modules/log.ar.md
+      - ansi بالعربية: api/modules/ansi.ar.md
+      - assert بالعربية: api/modules/assert.ar.md
   - Architecture:
     - Overview: architecture/overview.md
     - Boot Sequence: runtime/boot-sequence.md
