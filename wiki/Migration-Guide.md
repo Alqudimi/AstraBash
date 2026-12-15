@@ -108,7 +108,7 @@ rm -f "${LOCKFILE}"
 
 # ── After: atomic mkdir lock ─────────────────────────────────────────────────
 # RAII — lock released even if work fails
-ab::lock::with "myapp_exclusive" 30 -- do_exclusive_work
+ab::lock::with_timeout 30 "myapp_exclusive" do_exclusive_work
 
 # Or with explicit acquire/release:
 ab::lock::acquire "myapp_exclusive" 30

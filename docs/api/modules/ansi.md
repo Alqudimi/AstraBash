@@ -100,7 +100,7 @@ fi
 # Tests and CI have no TTY — force emission to assert on real bytes:
 export AB_ANSI_FORCE=1
 ab::ansi::cursor_up 3 | od -c        # → \033 [ 3 A
-AB_ANSI_FORCE=0                      # never `unset` — see the note below
+AB_ANSI_FORCE=0                      # or `unset` — both are safe (2.3.21+)
 ```
 
 - `ab::ansi::supports_color` returns rc=1 on a non-TTY stdout, rc=0 on a TTY
@@ -110,10 +110,24 @@ AB_ANSI_FORCE=0                      # never `unset` — see the note below
   `COLORTERM` is `truecolor`/`24bit` or `TERM_PROGRAM` is
   `iTerm.app`/`Hyper`/`vscode`.
 
-> **Do not `unset AB_ANSI_FORCE`** after importing the module — under
-> `set -u` (which the framework boots with) the emitter functions reference
-> the variable and an unset value aborts them. Reset it with
-> `AB_ANSI_FORCE=0` instead.
+> **`unset AB_ANSI_FORCE` is safe** (as of 2.3.21). Every flag read inside
+> the module uses `${AB_ANSI_FORCE:-0}`, so even under `set -u` — where an
+> unset variable normally aborts the script — the functions keep answering
+> instead of dying with "AB_ANSI_FORCE: unbound variable". Resetting to a
+> plain `AB_ANSI_FORCE=0` is equivalent; re-exporting `AB_ANSI_FORCE=1`
+> afterwards re-enables forced emission. Verify both in one child shell:
+>
+> ```shell
+> set -u
+> unset AB_ANSI_FORCE
+> ab::ansi::color_depth        # → 0 (clean non-TTY answer, no crash)
+> ab::ansi::supports_color; echo "rc=$?"   # → rc=1 (no color), no abort
+> export AB_ANSI_FORCE=1
+> ab::ansi::cursor_up 3 | od -c            # → real ESC bytes again
+> ```
+>
+> Regression coverage: `tests/modules/test_ansi.sh` (unset-safety section,
+> byte-checked).
 
 ---
 

@@ -220,7 +220,7 @@ ab::events::wait_for EVENT     # block until event fires
 # Locking
 ab::lock::acquire NAME [TIMEOUT_SECS]
 ab::lock::release NAME
-ab::lock::with NAME [TIMEOUT] -- COMMAND...
+ab::lock::with NAME COMMAND... | ab::lock::with_timeout TIMEOUT NAME COMMAND...
 
 # Registry
 ab::registry::is_loaded NAME   # → 0/1

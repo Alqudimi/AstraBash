@@ -6,6 +6,69 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.21] — 2026-12-16
+
+### Fixed
+- **`ab::ansi` crashed with "AB_ANSI_FORCE: unbound variable" when a caller
+  ran `unset AB_ANSI_FORCE` after import under `set -u`.** The module
+  initialized the flag with `${AB_ANSI_FORCE:-0}` at load time, but
+  `_ab_ansi_emit`, `ab::ansi::supports_color` and `ab::ansi::color_depth`
+  read `${AB_ANSI_FORCE}` bare — one `unset` (a legitimate reset, and the
+  pattern the 2.3.20 doc examples executor tripped over while verifying the
+  rebuilt `ansi.md`) aborted the functions with an unbound-variable error
+  pointing inside the module. All three reads now use `${AB_ANSI_FORCE:-0}`
+  (reproducible crash confirmed before the fix; after it, `supports_color`
+  answers rc=1, `color_depth` answers `0`, emitters stay silent and
+  composers keep returning bytes, and re-exporting `AB_ANSI_FORCE=1`
+  re-enables forced emission — all byte-checked with `od -c`).
+
+### Tests
+- **4 regression assertions added to `tests/modules/test_ansi.sh`** (unset-
+  safety section, 24 total): every public flag-reading entry point survives a
+  bare call after `unset` in a `set -u` child shell; `color_depth` answers
+  `0` cleanly on the non-TTY pipe; no "unbound variable" text leaks to
+  stderr; and the module state survives unset + re-set — `cursor_up 3`
+  emits the real `ESC[3A` bytes again (od-checked).
+- **`tests/modules/test_watch_dir.sh` — root fix for the 2.3.19 CI flake**
+  ("dir: MODIFY event fired on content change — expected=true got=false",
+  seen once on a loaded hosted runner). Root cause: the polling watcher
+  emits on its first full cycle after the change (sleep 0.2 + find/stat
+  pipeline); the old fixed 10×0.3 s window could expire before a correct
+  watcher was ever polled again under runner parallelism. The CREATE/
+  MODIFY/DELETE phases now wait bounded by observed state (deadline 12 s /
+  12 s with delta re-arms / 6 s), end the moment the asserted line appears,
+  and a dead watcher (no CREATE) fails its dependent phases fast so the
+  file always stays inside the runner's 30 s timeout. Happy path unchanged
+  (~8.3 s, 5 consecutive green runs).
+
+### Documentation
+- **`docs/api/modules/ansi.md`**: the "Do not `unset AB_ANSI_FORCE`" warning
+  replaced by the new unset-safety contract (as of 2.3.21) with a verified
+  copy-paste child-shell snippet (depth `0`, rc=1, real ESC bytes after
+  re-set). `scripts/execute_doc_examples.sh` stays 6/6 EXEC-OK and
+  `scripts/verify_ansi_assert_docs.sh` stays green (114 assertions).
+- **Ghost lock-API purge across wiki/ and docs/ (26 sites in 16 files)**,
+  each replacement verified against the actual `runtime/lock.sh` /
+  `modules/mutex/mutex.sh` sources: `ab::lock::try_acquire` → the real
+  `ab::lock::acquire NAME 0` single-attempt pattern (or `ab::lock::try`);
+  `ab::lock::is_held` → `ab::lock::is_locked`; `ab::lock::force_release`
+  (never existed) → the real auto-recovery contract (next acquire after
+  holder death + ≥2 s grace) with the manual `rm -rf` fallback; the ghost
+  `ab::lock::with NAME TIMEOUT -- CMD` signature → the real
+  `ab::lock::with_timeout TIMEOUT NAME CMD` (no `--` separator exists);
+  swapped `with_timeout NAME TIMEOUT` arg order fixed in three reference
+  tables; ghost `--` in `ab::mutex::with` examples removed (the function
+  takes `NAME [TIMEOUT_S] FUNC`, no separator); lock default timeout
+  corrected from the invented "30s" to the real 10 s
+  (`AB_LOCK_DEFAULT_TIMEOUT`). Files: wiki/{Testing,Performance,Advanced-
+  Patterns,Troubleshooting,Debugging,Architecture-Overview,Migration,Home,
+  Lock-Subsystem,Runtime-API-Reference,Module-API-Reference}.md,
+  wiki/Cookbook-DevOps.md, docs/{architecture/overview,api/index,
+  beginner/getting-started,examples/ci-cd}.md. A full-API census now shows
+  every `ab::lock::*`/`ab::mutex::*` reference resolving to a real export.
+
+---
+
 ## [2.3.20] — 2026-12-16
 
 ### Fixed

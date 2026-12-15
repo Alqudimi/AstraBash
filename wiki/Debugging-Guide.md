@@ -272,8 +272,9 @@ holder_pid="$(cat "${AB_LOCK_DIR}/my_resource.lock/pid")"
 kill -0 "${holder_pid}" 2>/dev/null && echo "ALIVE" || echo "DEAD (stale lock)"
 
 # Auto-recovery: if holder is dead, next acquire will clean it up
-# Or force-remove:
-ab::lock::force_release "my_resource"
+# Or let the next acquire recover it (holder dead + >= 2 s grace):
+# ab::lock::acquire "my_resource" 5   # recovers the stale dir, then holds
+# (no ab::lock::force_release exists — a live holder's lock is untouchable)
 
 # Manual removal:
 rm -rf "${AB_LOCK_DIR}/my_resource.lock/"
@@ -293,7 +294,7 @@ mkdir -p "${AB_LOCK_DIR}"
 source astrabash.sh && ab::lock::acquire "test" 60 && echo "T1 holds lock"
 
 # Terminal 2 (same AB_LOCK_DIR):
-source astrabash.sh && ab::lock::is_held "test" && echo "T2 sees lock: YES"
+source astrabash.sh && ab::lock::is_locked "test" && echo "T2 sees lock: YES"
 ```
 
 ### ❌ Race condition investigation

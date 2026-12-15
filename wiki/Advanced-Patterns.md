@@ -264,7 +264,7 @@ LEASE_TTL=30   # leader holds lock for 30 seconds
 am_leader=false
 
 try_become_leader() {
-  if ab::lock::try_acquire "${LEADER_LOCK}"; then
+  if ab::lock::acquire "${LEADER_LOCK}" 0; then
     am_leader=true
     ab::log::info "Elected as LEADER (PID $$)"
     return 0
@@ -357,7 +357,7 @@ process_next_item() {
   local item_id; item_id="$(basename "${item_file}" .json)"
 
   # Atomic claim: move to processing
-  if ! ab::lock::try_acquire "item_${item_id}"; then
+  if ! ab::lock::acquire "item_${item_id}" 0; then
     return 1   # another worker got it
   fi
 

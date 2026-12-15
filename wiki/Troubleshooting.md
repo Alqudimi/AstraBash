@@ -369,8 +369,10 @@ source astrabash.sh
 **Cause:** Holder process died without releasing the lock; stale lock not detected.
 
 ```bash
-# Force-remove the stale lock
-ab::lock::force_release "resource_name"
+# Auto-recovery: the NEXT ab::lock::acquire on this name removes it for
+# you (holder verified dead + lock dir >= 2 s old). There is no
+# ab::lock::force_release in the API — a live holder's lock is never
+# torn down behind its back; coordinate with the holder instead.
 
 # Or manually:
 rm -rf "${AB_LOCK_DIR}/resource_name.lock"
@@ -386,7 +388,7 @@ cleanup() {
 ab::signal::on EXIT cleanup
 
 # Or use the 'with' helper (auto-releases on any exit):
-ab::lock::with "resource_name" 30 -- do_work
+ab::lock::with_timeout 30 "resource_name" do_work
 ```
 
 ### ❌ `mkdir: cannot create directory: Permission denied`

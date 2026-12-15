@@ -18,14 +18,19 @@
 [[ -n "${_AB_MOD_ANSI_LOADED:-}" ]] && return 0
 readonly _AB_MOD_ANSI_LOADED=1
 
-# Force ANSI output even when not on a TTY
+# Force ANSI output even when not on a TTY.
+# Unset-safe by contract: every read below uses "${AB_ANSI_FORCE:-0}" so that
+# callers who run `unset AB_ANSI_FORCE` after import keep working under `set -u`
+# (fixed 2.3.21 — an unset value used to abort the functions with
+# "AB_ANSI_FORCE: unbound variable").
 AB_ANSI_FORCE="${AB_ANSI_FORCE:-0}"
 
 # ---------------------------------------------------------------------------
 # Internal: emit an escape sequence only if on TTY or forced
 # ---------------------------------------------------------------------------
 _ab_ansi_emit() {
-  if [[ "${AB_ANSI_FORCE}" == "1" || -t 1 ]]; then
+  # "${AB_ANSI_FORCE:-0}" (not "${AB_ANSI_FORCE}") — must survive `unset` under set -u.
+  if [[ "${AB_ANSI_FORCE:-0}" == "1" || -t 1 ]]; then
     printf '%b' "$1"
   fi
 }
@@ -35,7 +40,8 @@ _ab_ansi_emit() {
 # Returns 0 if the terminal supports color, 1 otherwise.
 # ---------------------------------------------------------------------------
 ab::ansi::supports_color() {
-  [[ "${AB_ANSI_FORCE}" == "1" ]] && return 0
+  # "${AB_ANSI_FORCE:-0}" (not "${AB_ANSI_FORCE}") — must survive `unset` under set -u.
+  [[ "${AB_ANSI_FORCE:-0}" == "1" ]] && return 0
   [[ -t 1 ]] || return 1
   [[ "${TERM:-}" != "dumb" ]] || return 1
   return 0
@@ -46,7 +52,8 @@ ab::ansi::supports_color() {
 # Returns: 0 (none), 8 (basic), 256, or 16777216 (truecolor)
 # ---------------------------------------------------------------------------
 ab::ansi::color_depth() {
-  if [[ ! -t 1 && "${AB_ANSI_FORCE}" != "1" ]]; then
+  # "${AB_ANSI_FORCE:-0}" (not "${AB_ANSI_FORCE}") — must survive `unset` under set -u.
+  if [[ ! -t 1 && "${AB_ANSI_FORCE:-0}" != "1" ]]; then
     printf '0'
     return
   fi

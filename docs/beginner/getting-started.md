@@ -298,7 +298,7 @@ When multiple script instances might run at the same time:
 
 ```bash
 # Prevent two instances from running simultaneously
-ab::lock::with "my_script" 30 -- bash -c '
+ab::lock::with_timeout 30 "my_script" bash -c '
   echo "Only one instance can run this at a time"
   do_critical_work
 '

@@ -55,7 +55,7 @@ ab::lock::release    NAME                              # release
 ab::lock::is_locked  NAME                              # exit 0 if locked
 ab::lock::owner      NAME                              # print holder PID
 ab::lock::with       NAME CMD [ARGS...]                # RAII-style
-ab::lock::with_timeout NAME TIMEOUT CMD [ARGS...]       # RAII with timeout
+ab::lock::with_timeout TIMEOUT NAME CMD [ARGS...]       # RAII with timeout
 ab::lock::cleanup                                      # release all (current proc)
 ab::lock::list                                         # name pid timestamp
 ```

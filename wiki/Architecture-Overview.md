@@ -278,13 +278,15 @@ Stale lock detection: stores holder PID in `lock_name.lock/pid`. On acquisition 
 if the PID is still alive (`kill -0 PID`). If not, removes the stale lock and retries.
 
 ```bash
-ab::lock::acquire NAME [TIMEOUT_SECS]     # acquire or wait (default: 30s)
+ab::lock::acquire NAME [TIMEOUT_SECS]     # acquire or wait (default 10s; 0 = one attempt)
 ab::lock::release NAME                    # release
-ab::lock::try_acquire NAME                # attempt without waiting (exit 0/1)
-ab::lock::is_held NAME                    # exit 0 if locked, 1 if free
-ab::lock::with NAME [TIMEOUT] -- CMD...   # acquire, run, release
+ab::lock::try NAME CMD [ARGS...]          # timeout-0 acquire, run CMD, release
+ab::lock::is_locked NAME                  # exit 0 if a lock dir exists, 1 if free
+ab::lock::with NAME CMD [ARGS...]         # acquire (default timeout), run, release
+ab::lock::with_timeout TIMEOUT NAME CMD [ARGS...]  # like with, explicit timeout
+ab::lock::owner NAME                      # print holder PID (empty if free)
 ab::lock::list                            # list all active locks
-ab::lock::force_release NAME              # release even if not holder (use with care)
+ab::lock::cleanup                         # release every lock this process owns
 ```
 
 #### 9. `runtime/context.sh` — Call-Stack Scoped Storage

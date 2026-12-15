@@ -291,7 +291,7 @@ ab::signal::on EXIT 'ab::lock::release "resource_name"'
 
 ```bash
 # lock is released automatically when the command completes or fails
-ab::lock::with "resource_name" 30 -- bash -c '
+ab::lock::with_timeout 30 "resource_name" bash -c '
   do_critical_work
   update_state
 '
@@ -465,7 +465,7 @@ ab::import mutex
 
 ab::mutex::acquire "resource" 30    # = ab::lock::acquire "resource" 30
 ab::mutex::release "resource"       # = ab::lock::release "resource"
-ab::mutex::with "resource" 30 -- CMD  # = ab::lock::with "resource" 30 -- CMD
+ab::mutex::with "resource" 30 CMD    # = ab::lock::with_timeout 30 "resource" CMD
 ```
 
 Use whichever API you prefer. They are interchangeable.

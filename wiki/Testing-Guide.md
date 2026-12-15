@@ -272,18 +272,18 @@ trap 'rm -rf "${AB_LOCK_DIR}"' EXIT
 _t_hdr "ab::lock basics"
 
 _t_true  "acquire succeeds"    ab::lock::acquire "test_lock" 5
-_t_true  "is held after acq"   ab::lock::is_held "test_lock"
-_t_false "try_acquire fails"   ab::lock::try_acquire "test_lock"
+_t_true  "is locked after acq" ab::lock::is_locked "test_lock"
+_t_false "timeout-0 acquire fails while held" ab::lock::acquire "test_lock" 0
 _t_true  "release succeeds"    ab::lock::release "test_lock"
-_t_false "is NOT held after"   ab::lock::is_held "test_lock"
-_t_true  "try_acquire succeeds after release" ab::lock::try_acquire "test_lock"
+_t_false "is NOT locked after" ab::lock::is_locked "test_lock"
+_t_true  "timeout-0 acquire succeeds after release" ab::lock::acquire "test_lock" 0
 _t_true  "release again"       ab::lock::release "test_lock"
 
 _t_hdr "ab::lock::with"
 
 result=""
-ab::lock::with "test_lock" 5 -- bash -c 'echo "critical section"'
-_t_eq "lock::with runs command" "critical section" "$(ab::lock::with "test_lock" 5 -- echo "critical section")"
+ab::lock::with "test_lock" bash -c 'echo "critical section"'
+_t_eq "lock::with runs command" "critical section" "$(ab::lock::with "test_lock" echo "critical section")"
 
 _t_hdr "ab::lock stale detection"
 

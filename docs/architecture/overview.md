@@ -352,13 +352,15 @@ ${AB_LOCK_DIR}/resource_name.lock/
 **Public API:**
 
 ```bash
-ab::lock::acquire    NAME [TIMEOUT_SECS]     # acquire; wait up to TIMEOUT (default 30s)
+ab::lock::acquire    NAME [TIMEOUT_SECS]     # acquire; wait up to TIMEOUT (default 10s; 0 = one attempt)
 ab::lock::release    NAME                    # release lock
-ab::lock::try_acquire NAME                   # acquire without waiting (exit 0/1)
-ab::lock::is_held    NAME                    # exit 0 if held, 1 if free
-ab::lock::with       NAME [TIMEOUT] -- CMD   # acquire, run CMD, release
+ab::lock::try        NAME CMD [ARGS...]      # timeout-0 acquire, run CMD, release
+ab::lock::is_locked  NAME                    # exit 0 if a lock dir exists, 1 if free
+ab::lock::with       NAME CMD [ARGS...]      # acquire (default timeout), run CMD, release
+ab::lock::with_timeout TIMEOUT NAME CMD [ARGS...]  # like with, explicit timeout
+ab::lock::owner      NAME                    # print holder PID (empty if free)
 ab::lock::list                               # print all active lock names
-ab::lock::force_release NAME                 # release unconditionally (use with care)
+ab::lock::cleanup                            # release every lock this process owns
 ```
 
 ### 2.9 — `runtime/context.sh` — Call-Stack Scoped Storage

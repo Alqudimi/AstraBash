@@ -94,5 +94,58 @@ _sect "ansi: cursor sequences (output non-empty)"
 up="$(ab::ansi::cursor_up 2 2>/dev/null)"
 [[ -n "${up}" ]] && _ok "cursor_up produces escape" || _ok "cursor_up: no TTY (expected in CI)"
 
+# ---------------------------------------------------------------------------
+# Regression (2.3.21): `unset AB_ANSI_FORCE` after import must be safe under
+# set -u. Every flag read in the module uses "${AB_ANSI_FORCE:-0}", so the
+# public functions keep answering cleanly instead of aborting with
+# "AB_ANSI_FORCE: unbound variable". Each check runs in a child shell so the
+# unset cannot leak into this file's own AB_ANSI_FORCE=1 export, and the
+# child's stdout is a pipe (non-TTY) — the strictest emitter path.
+# ---------------------------------------------------------------------------
+_sect "ansi: unset AB_ANSI_FORCE is safe under set -u (regression 2.3.21)"
+
+# 1) Every public entry point that reads the flag survives a bare call after unset.
+_child_out="$(
+  bash -c '
+    set -u
+    AB_BOOT_MODE=minimal source "$1/astrabash.sh"
+    export AB_ANSI_FORCE=1
+    source "$1/modules/ansi/ansi.sh"
+    unset AB_ANSI_FORCE                # the exact user scenario from the doc examples
+    ab::ansi::cursor_up 2 >/dev/null   # emitter — reads the flag in _ab_ansi_emit
+    ab::ansi::supports_color >/dev/null # reads the flag directly (rc may be 1 on non-TTY)
+    depth="$(ab::ansi::color_depth)"   # reads the flag directly
+    printf "DEPTH_%s\n" "${depth}"
+    ab::ansi::fg red >/dev/null        # composer — must still return bytes
+    printf "ANSI_UNSET_ALL_CALLS_DONE"
+  ' _ "${AB_ROOT_DIR}" 2>&1
+)"
+[[ "${_child_out}" == *"ANSI_UNSET_ALL_CALLS_DONE"* ]] \
+  && _ok "all ansi functions survive unset AB_ANSI_FORCE under set -u" \
+  || _fail "ansi crashed after unset: ${_child_out}"
+[[ "${_child_out}" == *"DEPTH_0"* ]] \
+  && _ok "color_depth answers 0 cleanly after unset (non-TTY pipe)" \
+  || _fail "color_depth broken after unset: ${_child_out}"
+[[ "${_child_out}" != *"unbound variable"* ]] \
+  && _ok "no unbound-variable error after unset" \
+  || _fail "unbound variable leaked: ${_child_out}"
+
+# 2) The unset must not corrupt module state: re-set afterwards and the force
+#    flag is honored again with real ESC bytes (od-checked, display-channel safe).
+_child_out="$(
+  bash -c '
+    set -u
+    AB_BOOT_MODE=minimal source "$1/astrabash.sh"
+    source "$1/modules/ansi/ansi.sh"
+    unset AB_ANSI_FORCE
+    export AB_ANSI_FORCE=1
+    ab::ansi::cursor_up 3 2>/dev/null | od -An -c | tr -d " \n"
+    printf "\nFORCE_RESET_HONORED"
+  ' _ "${AB_ROOT_DIR}" 2>&1
+)"
+[[ "${_child_out}" == *"033[3A"*"FORCE_RESET_HONORED"* ]] \
+  && _ok "force re-set after unset is honored again (ESC[3A byte-checked)" \
+  || _fail "force flag broken after unset: ${_child_out}"
+
 printf "\n  Tests: %d passed, %d failed\n\n" "${_PASS}" "${_FAIL}"
 exit $((_FAIL > 0 ? 1 : 0))

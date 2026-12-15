@@ -703,7 +703,7 @@ Exit 0 if lock is currently held.
 Print the PID of the current holder.
 
 ### `ab::lock::with NAME CMD [ARGS...]`
-### `ab::lock::with_timeout NAME TIMEOUT CMD [ARGS...]`
+### `ab::lock::with_timeout TIMEOUT_S NAME CMD [ARGS...]`
 
 RAII-style: run command holding the lock; auto-release on exit.
 

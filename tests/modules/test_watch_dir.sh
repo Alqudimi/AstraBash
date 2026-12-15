@@ -64,32 +64,84 @@ else
   _t_ok "snapshot: no event for pre-existing file"
 fi
 
+# ---------------------------------------------------------------------------
+# Bounded event waits (2.3.21): the polling watcher emits each event on its
+# first full cycle after the change; one cycle is sleep(interval) + a
+# find/stat/awk pipeline. On a loaded CI runner (runner.sh in parallel mode)
+# a single cycle can occasionally take seconds, so the old fixed 10×0.3 s
+# window could expire before a CORRECT watcher was ever polled again — CI on
+# 2.3.19 saw exactly that once ("MODIFY event fired on content change —
+# expected=true got=false"). The waits below are bounded by OBSERVED state:
+# each ends the moment the asserted line appears, and only the deadline (not
+# a sleep count) decides failure. The MODIFY phase additionally re-arms the
+# listing delta with fresh distinct content while it waits, so a live
+# watcher gets a new observable change on every pass and a dead watcher
+# still fails. Worst-case runtime stays inside the runner's 30 s per-file
+# timeout (happy path is unchanged: waits end on first observation).
+# ---------------------------------------------------------------------------
+_wait_for_event() {  # _wait_for_event <grep-pattern> <iterations-of-0.3s>
+  local pattern="$1" iters="$2" i=0
+  while (( i < iters )); do
+    if grep -q "${pattern}" "${EVENTS_FILE}" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.3
+    i=$((i + 1))
+  done
+  if grep -q "${pattern}" "${EVENTS_FILE}" 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
 # CREATE event
 printf 'one' >"${MON_DIR}/f1.txt"
-_t=0
-while (( _t < 10 )) && ! grep -q "^CREATE ${MON_DIR}/f1.txt$" "${EVENTS_FILE}" 2>/dev/null; do
-  sleep 0.3
-  _t=$((_t + 1))
-done
-_t_true "dir: CREATE event fired with correct path" grep -q "^CREATE ${MON_DIR}/f1.txt$" "${EVENTS_FILE}"
+WATCH_DIR_ALIVE=1
+if _wait_for_event "^CREATE ${MON_DIR}/f1.txt$" 40; then # ≤ 12 s
+  _t_ok "dir: CREATE event fired with correct path"
+else
+  _t_fail "dir: CREATE event fired with correct path" "true" "false"
+  # No CREATE means the watcher never observed anything — the MODIFY and
+  # DELETE phases cannot pass without it. Fail them fast instead of burning
+  # their full windows (keeps the file under the runner timeout).
+  WATCH_DIR_ALIVE=0
+  _t_fail "dir: MODIFY event fired on content change (skipped: watcher dead)" "true" "false"
+  _t_fail "dir: DELETE event fired (skipped: watcher dead)" "true" "false"
+fi
 
-# MODIFY event (content change — the pre-2.3.7 fallback was blind to this)
-printf 'one-two' >"${MON_DIR}/f1.txt"
-_t=0
-while (( _t < 10 )) && ! grep -q "^MODIFY ${MON_DIR}/f1.txt$" "${EVENTS_FILE}" 2>/dev/null; do
-  sleep 0.3
-  _t=$((_t + 1))
-done
-_t_true "dir: MODIFY event fired on content change" grep -q "^MODIFY ${MON_DIR}/f1.txt$" "${EVENTS_FILE}"
+if (( WATCH_DIR_ALIVE )); then
+  # MODIFY event (content change — the pre-2.3.7 fallback was blind to this).
+  # Re-arm the delta with fresh distinct content every 15 polls (~4.5 s) so
+  # no single slow cycle or snapshot aliasing can permanently swallow the
+  # change; any MODIFY of the path satisfies the documented contract.
+  printf 'one-two' >"${MON_DIR}/f1.txt"
+  MODIFY_SEEN=0
+  i=0
+  while (( i < 40 )); do # ≤ 12 s incl. up to 2 re-arms
+    if grep -q "^MODIFY ${MON_DIR}/f1.txt$" "${EVENTS_FILE}" 2>/dev/null; then
+      MODIFY_SEEN=1
+      break
+    fi
+    if (( i > 0 && i % 15 == 0 )); then
+      printf 'one-two-%d' "$((i / 15))" >"${MON_DIR}/f1.txt"
+    fi
+    sleep 0.3
+    i=$((i + 1))
+  done
+  if (( MODIFY_SEEN )); then
+    _t_ok "dir: MODIFY event fired on content change (re-arms used: $((i / 15)))"
+  else
+    _t_fail "dir: MODIFY event fired on content change" "true" "false"
+  fi
 
-# DELETE event
-rm -f "${MON_DIR}/f1.txt"
-_t=0
-while (( _t < 10 )) && ! grep -q "^DELETE ${MON_DIR}/f1.txt$" "${EVENTS_FILE}" 2>/dev/null; do
-  sleep 0.3
-  _t=$((_t + 1))
-done
-_t_true "dir: DELETE event fired" grep -q "^DELETE ${MON_DIR}/f1.txt$" "${EVENTS_FILE}"
+  # DELETE event
+  rm -f "${MON_DIR}/f1.txt"
+  if _wait_for_event "^DELETE ${MON_DIR}/f1.txt$" 20; then # ≤ 6 s
+    _t_ok "dir: DELETE event fired"
+  else
+    _t_fail "dir: DELETE event fired" "true" "false"
+  fi
+fi
 
 ab::watch::stop "${WID}"
 

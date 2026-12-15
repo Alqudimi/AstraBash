@@ -46,7 +46,7 @@ export AB_LOCK_DIR="/var/run/deploys"
 mkdir -p "${AB_LOCK_DIR}"
 
 LOCK_NAME="deploy_${ENVIRONMENT}"
-if ! ab::lock::try_acquire "${LOCK_NAME}"; then
+if ! ab::lock::acquire "${LOCK_NAME}" 0; then
   holder_pid="$(cat "${AB_LOCK_DIR}/${LOCK_NAME}.lock/pid" 2>/dev/null || echo 'unknown')"
   ab::log::fatal "Deployment to ${ENVIRONMENT} already in progress (PID: ${holder_pid})"
 fi

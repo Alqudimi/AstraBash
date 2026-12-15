@@ -349,8 +349,8 @@ File-based locks using `mkdir(2)` have these characteristics:
 ### Lock Contention Strategies
 
 ```bash
-# Strategy 1: try_acquire (non-blocking)
-if ab::lock::try_acquire "resource"; then
+# Strategy 1: non-blocking acquire (timeout 0 = single attempt)
+if ab::lock::acquire "resource" 0; then
   do_work
   ab::lock::release "resource"
 else
@@ -366,7 +366,7 @@ else
 fi
 
 # Strategy 3: with helper (acquire + release in one call)
-ab::lock::with "resource" 10 -- do_work arg1 arg2
+ab::lock::with_timeout 10 "resource" do_work arg1 arg2
 ```
 
 ---

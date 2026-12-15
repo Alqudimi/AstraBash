@@ -87,7 +87,7 @@ if [[ "${DRY_RUN}" == "1" ]]; then
 fi
 
 # Use a distributed lock to prevent concurrent deploys
-ab::mutex::with "deploy-${ENV}" -- bash -c "
+ab::mutex::with "deploy-${ENV}" bash -c "
   ab::http::post '${API_URL}/deploy' \\
     '{\"version\":\"${VERSION}\",\"environment\":\"${ENV}\"}' \\
     'Authorization: Bearer ${DEPLOY_TOKEN}' \\
