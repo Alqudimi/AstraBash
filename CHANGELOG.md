@@ -6,6 +6,86 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.17] — 2026-12-16
+
+### Fixed
+- **`ab::lock::try` violated its documented non-blocking contract — it
+  spun forever while the lock was held by a live process.** With
+  `TIMEOUT_S=0` the acquire timeout check was gated on `timeout > 0`,
+  so the zero-timeout path never timed out: a probe with a live holder
+  had to be killed by an external 3 s timeout instead of returning 1
+  in milliseconds. The guard is removed from the check (elapsed >=
+  timeout·100): the first failed mkdir attempt on a `TIMEOUT_S=0`
+  acquire now goes straight to the timeout branch (flock -n
+  semantics). The only `TIMEOUT_S=0` caller is `try` itself, so
+  positive-timeout behavior is byte-for-byte unchanged. (+4
+  regression assertions in `tests/runtime/test_lock.sh`, bounded by a
+  watchdog so a future regression fails the test instead of stalling
+  the runner.)
+- **`ab::mutex` carried the pre-2.3.15 lock.sh races and is now aligned
+  with the token protocol (backlog: "مواءمة modules/mutex مع بروتوكول
+  التوكن").** Its stale recovery was a bare `rm -rf` based on a stale
+  dead-pid observation (the exact check-then-delete race fixed in
+  lock.sh 2.3.15/2.3.16 — it could destroy a fresh foreign dir created
+  in the check→act window and leave a live winner holding a phantom
+  lock), and its release verified only the pid file. Ported verbatim:
+  acquire/try_acquire mint a per-lock token, write `.token` before the
+  pid file, and recover stale dirs only through **atomic-rename claim →
+  re-verify inside the tomb → restore on live holder**; release requires
+  token match AND pid match and refuses otherwise (`[mutex] WARN:
+  release refused, ...`, rc=1). `try_acquire` attempts exactly one
+  claim-based recovery instead of a bare rm -rf. (+10 regression
+  assertions in `tests/modules/test_mutex.sh`: zero-timeout
+  non-blocking, live holder never stolen, tampered token refused,
+  dead-holder claim recovery, tombstone sweep.)
+- **`ab::mutex::acquire`/`ab::mutex::wait` with `TIMEOUT_S=0` spun
+  forever** (same `timeout > 0` gate as `ab::lock::try`). A zero
+  timeout now performs a single check/attempt and returns 1 when
+  held — consistent with the runtime lock semantics.
+- **`ab::lock::with`/`with_timeout`/`try` could kill a `set -e` caller
+  mid-wrapper and lose CMD's exit code** if the release inside the
+  wrapper was refused (release gained a refusal rc=1 in 2.3.15; the
+  wrappers still called it bare). The release result is now ignored
+  (`|| true`): the wrappers always return CMD's exit code.
+- **task-counter dead-holder steal backported to the 2.3.16 claim
+  protocol.** `_ab_task_new_id`'s steal did `mv && rm -rf` without
+  re-verifying the claimed dir inside the tomb, so a stale observation
+  could destroy a fresh winner's lock dir created in the window (same
+  class as the lock.sh 2.3.16 residual race); it also named tombstones
+  with `$$` — sibling subshells share it — instead of
+  `${BASHPID:-${$}}`. (+3 regression assertions in
+  `tests/modules/test_task.sh`.)
+- **Orphaned `.dead.*` tombstones accumulated forever in
+  `AB_LOCK_DIR`/`AB_MUTEX_DIR`** when a process died between the
+  rename-claim and the `rm -rf`. Both acquire paths now run a throttled,
+  best-effort sweep (default TTL 1 h, one sweep per process per 60 s:
+  `AB_LOCK_TOMBSTONE_TTL_S`/`AB_LOCK_SWEEP_INTERVAL_S`,
+  `AB_MUTEX_TOMBSTONE_TTL_S`/`AB_MUTEX_SWEEP_INTERVAL_S`) that removes
+  only tombstones older than the TTL — a claim mid-recovery is never
+  pulled out from under its claimer. (backlog item closed)
+- **`ab::mutex::list` reported `alive=yes` for every free mutex** — a
+  recorded pid of `0` (the "free" sentinel) was fed to `kill -0`, which
+  probes the whole process group and always succeeds. Liveness now
+  requires a positive numeric pid.
+
+### Documentation
+- `docs/api/modules/lock.md` and `docs/api/modules/mutex.md` rebuilt on
+  the real API with executed examples (verification script:
+  36/36 assertions): lock.md documented a ghost `try_acquire`, ghost
+  `MAX_TRIES` parameter, default `30`s, `is_held`, `force_release`,
+  `is_stale`, and the pre-protocol "rm -rf" recovery — all replaced with
+  the real `try`/`is_locked`/claim-protocol/tombstone-sweep reality;
+  mutex.md documented a ghost `acquire_or_fail`, ghost
+  `AB_MUTEX_POLL_MS`/`AB_MUTEX_STALE_TIMEOUT` variables, a wrong
+  `AB_MUTEX_DIR` default, claimed mutex was a wrapper over lock (it is
+  an independent implementation with the same protocol), and quoted the
+  old garbled warning — replaced with the two-proof release contract.
+- `wiki/Lock-Subsystem.md` and `docs/tutorials/04-concurrency.md`:
+  same ghost APIs corrected (`try_acquire`→`try`, `is_held`→`is_locked`,
+  `force_release` section replaced by the claim-protocol explanation,
+  `ab lock` CLI commands that do not exist removed, real `list` output
+  format, real lock-dir file layout).
+
 ## [2.3.16] — 2026-12-15
 
 ### Fixed
