@@ -96,6 +96,67 @@ _ab_lock_dir() {
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
+# Internal: this process's /proc starttime (field 22 of /proc/self/stat,
+# in clock ticks), empty when /proc is unavailable (e.g. non-Linux).
+# Together with the pid this forms a RECYCLE-PROOF liveness fingerprint:
+# pids are reused aggressively on loaded machines (CI runners fork
+# thousands of processes), so `kill -0 <pid>` alone says "some process
+# with this number exists" — not "THE holder is alive". CI-observed
+# (2.3.18, test_lock): a recycled-alive pid in the pid file blocked stale
+# recovery for the whole 10 s timeout → a writer timed out → a lost
+# counter increment; the same blindspot degraded the task-counter mint
+# to duplicate ids under load.
+# ---------------------------------------------------------------------------
+_ab_lock_own_starttime() {
+  local raw
+  raw="$(cat "/proc/self/stat" 2>/dev/null || printf '')"
+  [[ -n "${raw}" ]] || { printf ''; return 0; }
+  raw="${raw##*) }"                       # strip "PID (comm) " — comm may contain spaces
+  printf '%s' "${raw}" | awk '{print $20}'  # field 22 overall = $20 after the strip
+}
+
+# ---------------------------------------------------------------------------
+# Internal: /proc/<pid> fingerprint → "STARTTIME STATE" (either may be
+# empty; state empty means the process is gone).
+# ---------------------------------------------------------------------------
+_ab_lock_proc_fingerprint() {
+  local raw
+  raw="$(cat "/proc/${1}/stat" 2>/dev/null || printf '')"
+  [[ -n "${raw}" ]] || { printf ' '; return 0; }
+  raw="${raw##*) }"
+  local state="${raw%% *}"
+  local start
+  start="$(printf '%s' "${raw}" | awk '{print $20}')"
+  printf '%s %s' "${start:-}" "${state}"
+}
+
+# ---------------------------------------------------------------------------
+# Internal: does the pid-file RECORD still name its original live holder?
+#   "PID:STARTTIME" → recycle-proof: alive iff /proc agrees on starttime
+#                     AND the process is not a zombie (an exited-but
+#                     unreaped holder must not block recovery).
+#   "PID" (legacy records from ≤2.3.17) → best-effort kill -0.
+#   malformed        → 1 (not a holder).
+# 0 = holder alive; 1 = dead, recycled, or unidentifiable → recovery may
+# proceed (the grace period and the claim protocol still apply).
+# ---------------------------------------------------------------------------
+_ab_lock_record_is_holder() {
+  local rec="$1" pid start
+  pid="${rec%%:*}"
+  [[ "${pid}" =~ ^[0-9]+$ ]] || return 1
+  start="${rec#*:}"
+  if [[ "${start}" =~ ^[0-9]+$ ]]; then
+    local fp state now_start
+    fp="$(_ab_lock_proc_fingerprint "${pid}")"
+    now_start="${fp%% *}"
+    state="${fp#* }"
+    [[ "${state}" != "Z" && -n "${now_start}" && "${now_start}" == "${start}" ]]
+  else
+    kill -0 "${pid}" 2>/dev/null
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # Internal: filesystem mtime of a lock dir in epoch seconds (0 = unknown).
 # GNU stat first, BSD stat second — both failures mean "skip this entry".
 # Used by the tombstone sweep, whose 1-hour TTL is fine at second grain.
@@ -206,7 +267,7 @@ ab::lock::acquire() {
       # observability metadata. A contender that sees this dir before
       # the token lands simply waits — it never acts on that window.
       printf '%s' "${my_token}" >"${lock_dir}/.token" 2>/dev/null || true
-      printf '%s' "${BASHPID:-${$}}" >"${lock_dir}/pid" 2>/dev/null || true
+      printf '%s:%s' "${BASHPID:-${$}}" "$(_ab_lock_own_starttime)" >"${lock_dir}/pid" 2>/dev/null || true
       printf '%s' "${HOSTNAME:-$(hostname 2>/dev/null || printf '?')}" \
         >"${lock_dir}/host" 2>/dev/null || true
       printf '%d' "$(ab::compat::hrtime_ms 2>/dev/null || date +%s%3N)" \
@@ -246,9 +307,14 @@ ab::lock::acquire() {
     #       warnings). If the claimed tomb turns out to hold a live
     #       holder's dir that slipped through the window, it is restored
     #       to the original path so the holder can release normally.
-    local owner_pid now_ms mtime_ms dir_age_ms tomb tomb_pid
+    local owner_pid tomb tomb_pid
     owner_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
-    if [[ "${owner_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${owner_pid}" 2>/dev/null; then
+    # Recovery gate: the recorded holder must NOT be its original live
+    # self (gone, zombie, or pid recycled to a different process — see
+    # _ab_lock_record_is_holder).
+    if [[ "${owner_pid}" =~ ^[0-9]+(:[0-9]+)?$ ]] \
+      && ! _ab_lock_record_is_holder "${owner_pid}"; then
+      local now_ms mtime_ms dir_age_ms
       now_ms="$(ab::compat::hrtime_ms 2>/dev/null || date +%s%3N)"
       mtime_ms="$(_ab_lock_dir_mtime_ms "${lock_dir}")"
       if [[ "${now_ms}" =~ ^[0-9]+$ ]] && (( now_ms > 0 )) \
@@ -258,7 +324,8 @@ ab::lock::acquire() {
           tomb="${lock_dir}.dead.$$.$RANDOM$RANDOM"
           if mv "${lock_dir}" "${tomb}" 2>/dev/null; then
             tomb_pid="$(cat "${tomb}/pid" 2>/dev/null || printf '')"
-            if [[ "${tomb_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${tomb_pid}" 2>/dev/null; then
+            if [[ "${tomb_pid}" =~ ^[0-9]+(:[0-9]+)?$ ]] \
+              && ! _ab_lock_record_is_holder "${tomb_pid}"; then
               rm -rf "${tomb}" 2>/dev/null || true
             else
               # A live holder's dir slipped through the claim window —
@@ -318,13 +385,15 @@ ab::lock::release() {
   my_token="$(ab::compat::assoc_get _AB_LOCK_TOKENS "${name}" 2>/dev/null || printf '')"
   local dir_token
   dir_token="$(cat "${lock_dir}/.token" 2>/dev/null || printf '')"
-  local owner_pid
+  local owner_pid pid_part
   owner_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
+  pid_part="${owner_pid%%:*}"   # records are "PID" or "PID:STARTTIME" since 2.3.18
 
   if [[ -z "${my_token}" || "${dir_token}" != "${my_token}" \
-    || "${owner_pid}" != "${BASHPID:-${$}}" ]]; then
-    printf '[lock] WARN: release refused, lock not owned by this process: %s (owner=%s, us=%s)\n' \
-      "${name}" "${owner_pid:-<none>}" "${BASHPID:-${$}}" >&2
+    || "${pid_part}" != "${BASHPID:-${$}}" ]]; then
+    printf '[lock] WARN: release refused, lock not owned by this process: %s (owner=%s, us=%s, token=%s)\n' \
+      "${name}" "${pid_part:-<none>}" "${BASHPID:-${$}}" \
+      "$( [[ -n "${my_token}" && "${dir_token}" == "${my_token}" ]] && printf match || printf mismatch )" >&2
     return 1
   fi
 
@@ -364,7 +433,13 @@ ab::lock::is_locked() {
 ab::lock::owner() {
   local lock_dir
   lock_dir="$(_ab_lock_dir "$1")"
-  [[ -f "${lock_dir}/pid" ]] && cat "${lock_dir}/pid" 2>/dev/null || printf ''
+  # The pid file records "PID:STARTTIME" since 2.3.18 (recycle-proof
+  # fingerprint); the documented owner() contract is the bare PID.
+  [[ -f "${lock_dir}/pid" ]] && {
+    local _rec
+    _rec="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
+    printf '%s' "${_rec%%:*}"
+  } || printf ''
 }
 
 # ---------------------------------------------------------------------------

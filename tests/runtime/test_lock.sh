@@ -337,6 +337,43 @@ ab::lock::release grace_probe 2>/dev/null || true
 _t_false "grace: aged dir recovered, acquired and releasable" test -d "${_stale_fresh}"
 
 # ---------------------------------------------------------------------------
+_t_hdr "Recycle-proof holder fingerprint (2.3.18 regression)"
+
+# Regression: recovery used `kill -0 <pid>` as its only liveness proof.
+# On loaded machines pids are recycled aggressively, so a RECYCLED-alive
+# pid in the pid file blocked recovery for the whole timeout — CI-observed
+# as a writer timing out (lost increment) and the task counter degrading
+# to duplicate ids. The record is now "PID:STARTTIME": a pid whose /proc
+# starttime differs from the recorded one is treated as RECYCLED (the
+# original holder is gone) and recovery proceeds.
+_rec_dir="${AB_LOCK_DIR}/recycled_probe"
+mkdir -p "${_rec_dir}"
+sleep 60 & _innocent_pid=$!
+printf '%s:%s' "${_innocent_pid}" "999999999" >"${_rec_dir}/pid"   # live pid, wrong starttime → recycled
+_rec_rc=0
+ab::lock::acquire recycled_probe 5 2>/dev/null || _rec_rc=$?
+_t_eq "fingerprint: recycled-alive pid does NOT block recovery" "0" "${_rec_rc}"
+ab::lock::release recycled_probe 2>/dev/null || true
+_t_false "fingerprint: stale dir replaced by our own (released clean)" test -d "${_rec_dir}"
+kill "${_innocent_pid}" 2>/dev/null || true
+wait "${_innocent_pid}" 2>/dev/null || true
+
+# A record whose starttime MATCHES the live process must still be
+# respected: the holder is genuinely alive, recovery must not touch it.
+_live_dir="${AB_LOCK_DIR}/alive_probe"
+mkdir -p "${_live_dir}"
+sleep 60 & _live_pid=$!
+_live_fp="$(_ab_lock_proc_fingerprint "${_live_pid}")"
+printf '%s:%s' "${_live_pid}" "${_live_fp%% *}" >"${_live_dir}/pid"   # live pid, TRUE starttime
+_alv_rc=0
+ab::lock::acquire alive_probe 2 2>/dev/null || _alv_rc=$?
+_t_eq "fingerprint: matching starttime keeps the live holder protected" "1" "${_alv_rc}"
+_t_true "fingerprint: live holder's dir survived" test -d "${_live_dir}"
+kill "${_live_pid}" 2>/dev/null || true
+wait "${_live_pid}" 2>/dev/null || true
+rm -rf "${_live_dir}"
+
+# ---------------------------------------------------------------------------
 _t_hdr "Cleanup test directory"
 
 ab::lock::cleanup

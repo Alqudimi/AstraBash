@@ -77,52 +77,73 @@ _ab_task_new_id() {
   mkdir -p "${_AB_TASK_TMPDIR}" 2>/dev/null || true
 
   local locked=0 tries=0 holder_pid="" tomb tomb_pid
-  while (( tries < 500 )); do
+  local n=0
+  while :; do
     if mkdir "${lock_dir}" 2>/dev/null; then
-      # Identity for contender-side liveness checks (best-effort)
-      printf '%s' "${BASHPID:-${$}}" >"${lock_dir}/pid" 2>/dev/null || true
+      # Identity for contender-side liveness checks (best-effort).
+      # PID:STARTTIME — see _ab_task_record_is_holder.
+      printf '%s:%s' "${BASHPID:-${$}}" "$(_ab_task_own_starttime)" >"${lock_dir}/pid" 2>/dev/null || true
       locked=1
-      break
-    fi
-    holder_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
-    if [[ "${holder_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${holder_pid}" 2>/dev/null; then
-      # Holder is provably dead. Claim the dir by ATOMIC RENAME, then
-      # RE-VERIFY inside the tomb — the exact protocol of runtime/lock.sh
-      # 2.3.16. Our dead-holder observation was made against the PATH, not
-      # the directory: between that cat(1) and the mv below, another
-      # contender may have tombstoned the dir we observed and a new winner
-      # may have recreated a FRESH directory at the same path. A bare
-      # rm -rf on the path would then destroy a live winner's lock and put
-      # two contenders inside the counter critical section (duplicate ids).
-      # One rename wins; the loser retries mkdir. If the claimed tomb turns
-      # out to hold a LIVE holder's dir that slipped through the window, it
-      # is restored so the holder can release normally.
-      tomb="${lock_dir}.dead.${BASHPID:-${$}}.$RANDOM$RANDOM"
-      if mv "${lock_dir}" "${tomb}" 2>/dev/null; then
-        tomb_pid="$(cat "${tomb}/pid" 2>/dev/null || printf '')"
-        if [[ "${tomb_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${tomb_pid}" 2>/dev/null; then
-          rm -rf "${tomb}" 2>/dev/null || true
-        else
-          mv "${tomb}" "${lock_dir}" 2>/dev/null || rm -rf "${tomb}" 2>/dev/null || true
+    else
+      holder_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
+      if [[ "${holder_pid}" =~ ^[0-9]+(:[0-9]+)?$ ]] \
+        && ! _ab_task_record_is_holder "${holder_pid}"; then
+        # Holder is provably dead. Claim the dir by ATOMIC RENAME, then
+        # RE-VERIFY inside the tomb — the exact protocol of runtime/lock.sh
+        # 2.3.16. Our dead-holder observation was made against the PATH, not
+        # the directory: between that cat(1) and the mv below, another
+        # contender may have tombstoned the dir we observed and a new winner
+        # may have recreated a FRESH directory at the same path. A bare
+        # rm -rf on the path would then destroy a live winner's lock and put
+        # two contenders inside the counter critical section (duplicate ids).
+        # One rename wins; the loser retries mkdir. If the claimed tomb turns
+        # out to hold a LIVE holder's dir that slipped through the window, it
+        # is restored so the holder can release normally.
+        tomb="${lock_dir}.dead.${BASHPID:-${$}}.$RANDOM$RANDOM"
+        if mv "${lock_dir}" "${tomb}" 2>/dev/null; then
+          tomb_pid="$(cat "${tomb}/pid" 2>/dev/null || printf '')"
+          if [[ "${tomb_pid}" =~ ^[0-9]+(:[0-9]+)?$ ]] \
+            && ! _ab_task_record_is_holder "${tomb_pid}"; then
+            rm -rf "${tomb}" 2>/dev/null || true
+          else
+            mv "${tomb}" "${lock_dir}" 2>/dev/null || rm -rf "${tomb}" 2>/dev/null || true
+          fi
         fi
+      elif (( tries >= 500 )); then
+        # Budget exhausted while a foreign/permanently-pid-less dir occupies
+        # the path (its contract: wait, then degrade — the dir is preserved).
+        # Read-increment-write UNLOCKED, but re-check the dir IMMEDIATELY
+        # before the write: if a real holder appeared in the meantime, keep
+        # waiting instead of corrupting the counter — the race window shrinks
+        # from the whole budget to the microseconds between check and write.
+        if [[ -d "${lock_dir}" ]]; then
+          if [[ -f "${cfile}" ]]; then
+            n="$(cat "${cfile}" 2>/dev/null || printf '0')"
+            [[ "${n}" =~ ^[0-9]+$ ]] || n=0
+          fi
+          n=$(( n + 1 ))
+          printf '%d' "${n}" >"${cfile}" 2>/dev/null || true
+          break
+        fi
+        # The dir vanished between attempts — the holder finished; the next
+        # iteration takes the locked path.
       fi
-      continue
+    fi
+
+    if (( locked == 1 )); then
+      # Exclusive read-increment-write inside the mkdir lock.
+      if [[ -f "${cfile}" ]]; then
+        n="$(cat "${cfile}" 2>/dev/null || printf '0')"
+        [[ "${n}" =~ ^[0-9]+$ ]] || n=0
+      fi
+      n=$(( n + 1 ))
+      printf '%d' "${n}" >"${cfile}" 2>/dev/null || true
+      rm -rf "${lock_dir}" 2>/dev/null || true
+      break
     fi
     sleep 0.01 2>/dev/null || true
     tries=$(( tries + 1 ))
   done
-
-  local n=0
-  if [[ -f "${cfile}" ]]; then
-    n="$(cat "${cfile}" 2>/dev/null || printf '0')"
-    [[ "${n}" =~ ^[0-9]+$ ]] || n=0
-  fi
-  n=$(( n + 1 ))
-  printf '%d' "${n}" >"${cfile}" 2>/dev/null || true
-
-  if [[ "${locked}" == "1" ]]; then
-    rm -rf "${lock_dir}" 2>/dev/null || true
-  fi
 
   _AB_TASK_COUNTER="${n}"
   _AB_TASK_NEW_ID="$(printf 'task_%d' "${n}")"
@@ -130,6 +151,41 @@ _ab_task_new_id() {
 
 _ab_task_output_file() { printf '%s/%s.out' "${_AB_TASK_TMPDIR}" "$1"; }
 _ab_task_err_file() { printf '%s/%s.err' "${_AB_TASK_TMPDIR}" "$1"; }
+
+# ---------------------------------------------------------------------------
+# Recycle-proof liveness fingerprint (2.3.18, same protocol as
+# runtime/lock.sh): pids are reused aggressively on loaded machines, so
+# kill -0 alone cannot prove THE holder is alive — a recycled-alive pid
+# blocked the counter-lock steal for the whole 5 s budget under load and
+# degraded minting to duplicate ids (observed on a 1-CPU full-suite run).
+# Records are "PID" (legacy) or "PID:STARTTIME" where STARTTIME is field
+# 22 of /proc/<pid>/stat. A zombie (state Z) counts as dead.
+# ---------------------------------------------------------------------------
+_ab_task_own_starttime() {
+  local raw
+  raw="$(cat "/proc/self/stat" 2>/dev/null || printf '')"
+  [[ -n "${raw}" ]] || { printf ''; return 0; }
+  raw="${raw##*) }"
+  printf '%s' "${raw}" | awk '{print $20}'
+}
+
+_ab_task_record_is_holder() {
+  local rec="$1" pid start
+  pid="${rec%%:*}"
+  [[ "${pid}" =~ ^[0-9]+$ ]] || return 1
+  start="${rec#*:}"
+  if [[ "${start}" =~ ^[0-9]+$ ]]; then
+    local raw state now_start
+    raw="$(cat "/proc/${pid}/stat" 2>/dev/null || printf '')"
+    [[ -n "${raw}" ]] || return 1          # process gone
+    raw="${raw##*) }"
+    state="${raw%% *}"
+    now_start="$(printf '%s' "${raw}" | awk '{print $20}')"
+    [[ "${state}" != "Z" && -n "${now_start}" && "${now_start}" == "${start}" ]]
+  else
+    kill -0 "${pid}" 2>/dev/null           # legacy pid-only record
+  fi
+}
 
 # ---------------------------------------------------------------------------
 # ab::task::run CMD [ARGS...] — run synchronously, return exit code
@@ -233,25 +289,29 @@ ab::task::wait() {
   local rc=0
   local rc_file="${_AB_TASK_TMPDIR}/${task_id}.rc"
 
-  # Try the shell built-in wait first. If the process is not a direct child
-  # (e.g. it was launched inside a $() subshell), wait returns 127.
-  # In that case, fall back to polling on the .rc file.
-  if ! wait "${pid}" 2>/dev/null; then
-    rc=$?
-    if [[ "${rc}" -eq 127 ]]; then
-      # Not a child process — poll until .rc file appears (written by background job)
-      local deadline=$(($(date +%s) + 300)) # 5-minute safety timeout
-      while [[ ! -f "${rc_file}" ]]; do
-        sleep 0.05 2>/dev/null || sleep 1
-        (($(date +%s) > deadline)) && break
-      done
-      rc=0 # default; will be overridden by rc_file below
-    fi
-  fi
-
-  # Read actual exit code from file (authoritative source)
+  # The .rc file is the AUTHORITATIVE completion record. run_async DISOWNS
+  # its jobs, so the builtin `wait <pid>` is undefined for that pid — and
+  # on a loaded machine the kernel recycles the pid to a NEW child of this
+  # shell, making the builtin return THAT process's exit code (observed
+  # under a 1-CPU full-suite run: a `false` task reported status=done with
+  # exit_code 0 because wait(1) hit a recycled child while the .rc file
+  # correctly said 1). Poll the file first; its writer is the background
+  # job itself, which flushes it before exiting.
+  local deadline
+  deadline="$(($(date +%s) + 300))"   # 5-minute safety timeout
+  while [[ ! -f "${rc_file}" ]]; do
+    sleep 0.05 2>/dev/null || sleep 1
+    (($(date +%s) > deadline)) && break
+  done
   if [[ -f "${rc_file}" ]]; then
-    rc="$(cat "${rc_file}" 2>/dev/null || printf '%d' "${rc}")"
+    rc="$(cat "${rc_file}" 2>/dev/null || printf '0')"
+    [[ "${rc}" =~ ^[0-9]+$ ]] || rc=0
+  else
+    # No .rc record after 300 s: the job never completed. Report a timeout
+    # honestly (rc=124 convention) instead of silently claiming success.
+    ab::compat::assoc_set _AB_TASK_EXIT_CODE "${task_id}" "124"
+    ab::compat::assoc_set _AB_TASK_STATUS "${task_id}" "failed"
+    return 124
   fi
 
   ab::compat::assoc_set _AB_TASK_EXIT_CODE "${task_id}" "${rc}"

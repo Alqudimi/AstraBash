@@ -41,6 +41,37 @@ _ab_mutex_now() {
   fi
 }
 
+# Recycle-proof liveness fingerprint (2.3.18, same protocol as
+# runtime/lock.sh / modules/task): kill -0 alone says "some process with
+# this pid number exists" — on loaded machines pids are recycled so fast
+# that a recycled-alive pid would block stale recovery indefinitely.
+# Records are "PID" (legacy) or "PID:STARTTIME"; a zombie counts as dead.
+_ab_mutex_own_starttime() {
+  local raw
+  raw="$(cat "/proc/self/stat" 2>/dev/null || printf '')"
+  [[ -n "${raw}" ]] || { printf ''; return 0; }
+  raw="${raw##*) }"
+  printf '%s' "${raw}" | awk '{print $20}'
+}
+
+_ab_mutex_record_is_holder() {
+  local rec="$1" pid start
+  pid="${rec%%:*}"
+  [[ "${pid}" =~ ^[0-9]+$ ]] || return 1
+  start="${rec#*:}"
+  if [[ "${start}" =~ ^[0-9]+$ ]]; then
+    local raw state now_start
+    raw="$(cat "/proc/${pid}/stat" 2>/dev/null || printf '')"
+    [[ -n "${raw}" ]] || return 1          # process gone
+    raw="${raw##*) }"
+    state="${raw%% *}"
+    now_start="$(printf '%s' "${raw}" | awk '{print $20}')"
+    [[ "${state}" != "Z" && -n "${now_start}" && "${now_start}" == "${start}" ]]
+  else
+    kill -0 "${pid}" 2>/dev/null           # legacy pid-only record
+  fi
+}
+
 # Ownership token minted by THIS process — the release proof. Unguessable
 # across cooperating processes; the threat model is accidental cross-release,
 # not adversaries (same trade-off as runtime/lock.sh).
@@ -71,11 +102,11 @@ _ab_mutex_recover_stale() {
   local lock_dir="$1" pid_file="$2"
   local owner_pid tomb tomb_pid
   owner_pid="$(cat "${pid_file}" 2>/dev/null || printf '')"
-  if [[ ! "${owner_pid}" =~ ^[0-9]+$ ]]; then
+  if [[ ! "${owner_pid}" =~ ^[0-9]+(:[0-9]+)?$ ]]; then
     return 1          # no readable pid yet — transient window, wait it out
   fi
-  if kill -0 "${owner_pid}" 2>/dev/null; then
-    return 1          # live holder — never touch
+  if _ab_mutex_record_is_holder "${owner_pid}"; then
+    return 1          # live holder (same process) — never touch
   fi
   tomb="${lock_dir}.dead.${BASHPID:-${$}}.${RANDOM}${RANDOM}"
   if ! mv "${lock_dir}" "${tomb}" 2>/dev/null; then
@@ -159,9 +190,9 @@ ab::mutex::acquire() {
 
   # Record ownership: the token FIRST (release proof, best-effort — a
   # contender seeing the transient no-token window simply waits, it never
-  # acts on it), then the pid (stale-recovery input).
+  # acts on it), then the recycle-proof pid fingerprint.
   printf '%s' "${my_token}" >"${lock_dir}/.token" 2>/dev/null || true
-  printf '%s' "${BASHPID:-${$}}" >"${pid_file}" 2>/dev/null || true
+  printf '%s:%s' "${BASHPID:-${$}}" "$(_ab_mutex_own_starttime)" >"${pid_file}" 2>/dev/null || true
   ab::compat::assoc_set _AB_MUTEX_REGISTRY "${name}" "${BASHPID:-${$}}:$(_ab_mutex_now)"
   ab::compat::assoc_set _AB_MUTEX_TOKENS "${name}" "${my_token}"
   return 0
@@ -192,7 +223,7 @@ ab::mutex::try_acquire() {
   fi
 
   printf '%s' "${my_token}" >"${lock_dir}/.token" 2>/dev/null || true
-  printf '%s' "${BASHPID:-${$}}" >"${pid_file}" 2>/dev/null || true
+  printf '%s:%s' "${BASHPID:-${$}}" "$(_ab_mutex_own_starttime)" >"${pid_file}" 2>/dev/null || true
   ab::compat::assoc_set _AB_MUTEX_REGISTRY "${name}" "${BASHPID:-${$}}:$(_ab_mutex_now)"
   ab::compat::assoc_set _AB_MUTEX_TOKENS "${name}" "${my_token}"
   return 0
@@ -227,15 +258,17 @@ ab::mutex::release() {
     return 0
   fi
 
-  local my_token dir_token owner_pid
+  local my_token dir_token owner_pid pid_part
   my_token="$(ab::compat::assoc_get _AB_MUTEX_TOKENS "${name}" 2>/dev/null || printf '')"
   dir_token="$(cat "${lock_dir}/.token" 2>/dev/null || printf '')"
   owner_pid="$(cat "${pid_file}" 2>/dev/null || printf '')"
+  pid_part="${owner_pid%%:*}"   # records are "PID" or "PID:STARTTIME" since 2.3.18
 
   if [[ -z "${my_token}" || "${dir_token}" != "${my_token}" \
-    || "${owner_pid}" != "${BASHPID:-${$}}" ]]; then
-    printf '[mutex] WARN: release refused, "%s" not owned by this process (owner=%s, us=%s)\n' \
-      "${name}" "${owner_pid:-<none>}" "${BASHPID:-${$}}" >&2
+    || "${pid_part}" != "${BASHPID:-${$}}" ]]; then
+    printf '[mutex] WARN: release refused, "%s" not owned by this process (owner=%s, us=%s, token=%s)\n' \
+      "${name}" "${pid_part:-<none>}" "${BASHPID:-${$}}" \
+      "$( [[ -n "${my_token}" && "${dir_token}" == "${my_token}" ]] && printf match || printf mismatch )" >&2
     return 1
   fi
 
@@ -301,10 +334,13 @@ ab::mutex::is_held() {
 # ab::mutex::owner NAME — print PID of owner, or 0 if free
 # ---------------------------------------------------------------------------
 ab::mutex::owner() {
-  local pid_file
+  local pid_file _rec
   pid_file="$(_ab_mutex_pid_file "${1:?}")"
   if [[ -f "${pid_file}" ]]; then
-    cat "${pid_file}" 2>/dev/null || printf '0'
+    # The pid file records "PID:STARTTIME" since 2.3.18; owner() returns
+    # the bare PID per its documented contract.
+    _rec="$(cat "${pid_file}" 2>/dev/null || printf '0')"
+    printf '%s' "${_rec%%:*}"
   else
     printf '0'
   fi

@@ -6,6 +6,52 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.19] — 2026-12-16
+
+### Fixed
+- **A recycled pid could impersonate a live holder and block stale
+  recovery forever (CI-confirmed: 2.3.18's test_lock still lost an
+  increment with a writer stuck for the full 10 s timeout).** Recovery
+  used `kill -0 <pid>` as its only liveness proof; on loaded machines
+  pids are recycled aggressively, so a RECYCLED-alive pid in the pid
+  file made every contender treat the lock as held — mass timeouts and,
+  in the task counter, degraded mints. Holders now record a
+  **PID:STARTTIME fingerprint** (field 22 of /proc/<pid>/stat):
+  recovery treats a pid as dead when the process is gone, is a zombie,
+  or its starttime differs from the recorded one — i.e. the pid was
+  recycled and the original holder is provably gone. Legacy pid-only
+  records keep working through the old kill -0 path. Applied to all
+  three mkdir-lock sites: `ab::lock`, the task counter, `ab::mutex`
+  (recovery gate AND tomb re-verification).
+- **`ab::task::wait` trusted the builtin `wait <pid>` for a job that
+  run_async DISOWNS — the builtin's answer for a disowned pid is
+  undefined, and pid recycling made it actively WRONG (observed on a
+  1-CPU full-suite run: a `false` task reported status=done with
+  exit_code 0 while the .rc file correctly said 1 — wait(1) had hit a
+  recycled child of the test shell).** The .rc file written by the
+  background job itself is the authoritative completion record; wait
+  now polls it first (300 s deadline) and reports an honest rc=124
+  timeout instead of silently claiming success when no record lands.
+- **The task-counter degrade path could mint duplicate ids**
+  (journal evidence: `DEGRADE ... holder=none tries=500` — a contender
+  whose 500-try budget expired against a foreign dir minted unlocked,
+  racing the real holder's counter write). The mint loop is
+  restructured into a single path where the degrade re-checks the lock
+  dir IMMEDIATELY before the counter write and keeps waiting if a real
+  holder appeared — the race window shrinks from the whole 5 s budget
+  to the microseconds between the check and the write.
+- `ab::lock::owner`/`ab::mutex::owner` now return the bare PID per
+  their documented contract (the pid file carries the fingerprint).
+- Release-refused WARNs now state WHICH proof failed (`token=match|
+  mismatch`) — CI logs made this diagnosis guesswork twice.
+
+### Notes
+- 2.3.18's release fixed the exit-trap rmdir race and the grace bypass
+  (test_stress flipped to green on CI with it); the remaining test_lock
+  red was this fingerprint blindspot, diagnosed by instrumented journal
+  runs (`poll-mkdir-fail dir_exists=no`, `DEGRADE holder=none`,
+  `status=done file=failed`).
+
 ## [2.3.18] — 2026-12-16
 
 ### Fixed
