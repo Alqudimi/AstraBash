@@ -60,5 +60,49 @@ printf '\n\033[1;33m── warmup ──\033[0m\n'
 ab::bench::warmup 3 _noop
 _t_ok "warmup 3x: no error"
 
+# ---------------------------------------------------------------------------
+# Batch-6 hardening (2.3.23): usage gates instead of raw "$2: unbound
+# variable" deaths under `set -u`.
+# ---------------------------------------------------------------------------
+_t_set_e_message() {
+  local name="$1" want="$2" prelude="$3" call="$4"
+  local childf out
+  childf="$(mktemp /tmp/ab_sete_child.XXXXXX)"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -euo pipefail\n'
+    printf 'cd %q\n' "${AB_ROOT_DIR}"
+    printf 'source ./astrabash.sh >/dev/null 2>&1\n'
+    printf '%s\n' "${prelude}"
+    printf '%s 2>&1 || true\n' "${call}"
+    printf 'echo SETE-CHILD-DONE\n'
+  } >"${childf}"
+  out="$(bash "${childf}" 2>/dev/null || true)"
+  rm -f "${childf}"
+  if [[ "${out}" == *"${want}"* ]]; then
+    _t_ok "${name}"
+  else
+    _t_fail "${name}" "${want}" "designed message missing"
+  fi
+}
+
+printf '\n\033[1;33m── usage gates (2.3.23) ──\033[0m\n'
+_t_set_e_message "run: missing args -> usage line" \
+  "usage: ab::bench::run" "ab::import bench >/dev/null 2>&1" "ab::bench::run"
+_t_set_e_message "run: non-numeric ITERATIONS rejected" \
+  "ITERATIONS must be a number" "ab::import bench >/dev/null 2>&1" "ab::bench::run t abc _noop"
+_t_set_e_message "compare: too-few args -> usage line" \
+  "usage: ab::bench::compare" "ab::import bench >/dev/null 2>&1" "ab::bench::compare a _noop b"
+_t_set_e_message "warmup: missing args -> usage line" \
+  "usage: ab::bench::warmup" "ab::import bench >/dev/null 2>&1" "ab::bench::warmup"
+_t_set_e_message "baseline: missing args -> usage line" \
+  "usage: ab::bench::baseline" "ab::import bench >/dev/null 2>&1" "ab::bench::baseline"
+_t_set_e_message "assert_faster: missing args -> usage line" \
+  "usage: ab::bench::assert_faster" "ab::import bench >/dev/null 2>&1" "ab::bench::assert_faster"
+
+_UGRC=0
+ab::bench::run >/dev/null 2>&1 || _UGRC=$?
+_t_eq "run: usage gate returns rc=1" "1" "${_UGRC}"
+
 printf '\n  Passed: %d  Failed: %d\n\n' "${TESTS_PASSED}" "${TESTS_FAILED}"
 exit "$((TESTS_FAILED > 0 ? 1 : 0))"

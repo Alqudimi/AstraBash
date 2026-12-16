@@ -42,6 +42,48 @@ ab::lock::release "my-resource"
 ab::lock::acquire "my-resource" 0 || echo "busy — skipping"
 ```
 
+#### Not re-entrant
+
+`ab::lock::acquire` is **not re-entrant**. Acquiring a lock that this same
+process already holds fails with rc=1 — the mkdir-based claim fails, the
+holder is alive (it is us), so stale recovery never fires and the call simply
+times out. Verified contract (2.3.23):
+
+| Call on a lock we already hold | Result |
+|---|---|
+| `ab::lock::acquire X 0` | rc=1 **immediately** (~15ms) |
+| `ab::lock::acquire X 1` | rc=1 **after the full 1s timeout** |
+| `ab::lock::release X` then `ab::lock::acquire X 0` | rc=0 — re-acquire after release is fine |
+
+There is no owner counter and no recursion depth. Structure code so the lock
+is taken exactly once at the outermost boundary — or hand the body to
+[`ab::lock::with`](#ablockwith-name-cmd-args), which acquires, runs, and
+always releases:
+
+```bash
+# WRONG — inner blocks for the whole timeout, then returns 1:
+outer() {
+  ab::lock::acquire "resource"
+  inner                # inner tries to acquire "resource" again → rc=1
+  ab::lock::release "resource"
+}
+
+# RIGHT — acquire once at the boundary:
+inner() { echo "critical section"; }
+outer() {
+  ab::lock::with "resource" inner
+}
+
+# RIGHT — re-entrancy by explicit flag when the call graph truly overlaps:
+_AB_IN_RESOURCE=0
+guarded() {
+  if (( _AB_IN_RESOURCE )); then body; return; fi
+  _AB_IN_RESOURCE=1
+  ab::lock::with "resource" body
+  _AB_IN_RESOURCE=0
+}
+```
+
 ### `ab::lock::release NAME`
 
 Release a named lock. Two ownership proofs are required; anything else is refused with a `[lock] WARN` on stderr and rc=1:

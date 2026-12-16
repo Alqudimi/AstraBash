@@ -153,6 +153,86 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# Batch-6 hardening (2.3.23): designed error paths reachable under `set -e`,
+# hmac_sha256 injection regression.
+# ---------------------------------------------------------------------------
+printf '\n\033[1;36m── hardening: set -e error paths / hmac injection ──\033[0m\n'
+
+# Run CALL inside a bare `set -euo pipefail` child shell (fresh framework
+# boot) and assert the DESIGNED error message is reachable. Before 2.3.23
+# these calls died silently at a raw `x="$(failing)"` assignment.
+_t_set_e_message() {
+  local name="$1" want="$2" prelude="$3" call="$4"
+  local childf out
+  childf="$(mktemp /tmp/ab_sete_child.XXXXXX)"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -euo pipefail\n'
+    printf 'cd %q\n' "${AB_ROOT_DIR}"
+    printf 'source ./astrabash.sh >/dev/null 2>&1\n'
+    printf '%s\n' "${prelude}"
+    printf '%s 2>&1 || true\n' "${call}"
+    printf 'echo SETE-CHILD-DONE\n'
+  } >"${childf}"
+  out="$(bash "${childf}" 2>/dev/null || true)"
+  rm -f "${childf}"
+  if [[ "${out}" == *"${want}"* ]]; then
+    _t_ok "${name}"
+  else
+    _t_fail "${name}" "${want}" "designed message missing (silent set -e abort?)"
+  fi
+}
+
+_t_set_e_message "sha1: no-backend reaches designed error" \
+  "No sha1 backend" \
+  "ab::import crypto >/dev/null 2>&1; ab::registry::set_capability hash_sha1 none" \
+  "ab::crypto::sha1 abc"
+_t_set_e_message "md5: no-backend reaches designed error" \
+  "No md5 backend" \
+  "ab::import crypto >/dev/null 2>&1; ab::registry::set_capability hash_md5 none" \
+  "ab::crypto::md5 abc"
+
+_TVF_RC=0
+ab::crypto::verify_hash sha256 /nonexistent/ab_test_file deadbeef || _TVF_RC=$?
+_t_eq "verify_hash: missing file -> clean rc=1" "1" "${_TVF_RC}"
+
+# hmac_sha256 MSG KEY — branch-independent known digest
+# (HMAC-SHA256 with key="k1" over message "hello").
+_HMAC_REF="958a91d085768abe7198288c5e5b2e19398498ed33e20d8353ec2cf5cbd33729"
+_HMAC_GOT="$(ab::crypto::hmac_sha256 "hello" "k1")"
+_t_eq "hmac_sha256: known digest preserved" "${_HMAC_REF}" "${_HMAC_GOT}"
+
+_HQ="$(ab::crypto::hmac_sha256 "key'with;quote" 'msg; rm -rf /tmp/never_exists_abc; echo pwned' 2>/dev/null)"
+_t_true "hmac_sha256: hostile key/msg still 64-hex" _is_hex "${_HQ}"
+_t_true "hmac_sha256: hostile key/msg correct length" _len_eq "${_HQ}" 64
+
+# Injection regression: a message crafted to break out of the (formerly
+# embedded) python bytes literal must NOT execute attacker code.
+_HCANARY_DIR="$(mktemp -d /tmp/ab_hmac_canary.XXXXXX)"
+_HCHILD="$(mktemp /tmp/ab_hmac_child.XXXXXX)"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'set -euo pipefail\n'
+  printf 'cd %q\n' "${AB_ROOT_DIR}"
+  printf 'source ./astrabash.sh >/dev/null 2>&1\n'
+  printf 'ab::import crypto >/dev/null 2>&1\n'
+  printf 'MSG="x'"'"'; import os; os.system('"'"'touch %q'"'"'); a='"'"'"\n' "${_HCANARY_DIR}/canary"
+  printf 'ab::crypto::hmac_sha256 "legitkey" "${MSG}" >/dev/null 2>&1 || true\n'
+} >"${_HCHILD}"
+bash "${_HCHILD}" >/dev/null 2>&1 || true
+rm -f "${_HCHILD}"
+if [[ -e "${_HCANARY_DIR}/canary" ]]; then
+  _t_fail "hmac_sha256: injection regression" "no canary file" "python executed attacker code"
+else
+  _t_ok "hmac_sha256: injection regression (no code execution)"
+fi
+rm -rf "${_HCANARY_DIR}"
+
+# Source-level regression: the vulnerable embedding is gone from the module.
+_t_false "crypto.sh: no embedded python literals for key/msg" \
+  grep -q "key = b'" "${AB_ROOT_DIR}/modules/crypto/crypto.sh"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

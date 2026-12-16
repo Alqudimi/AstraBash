@@ -155,5 +155,17 @@ _ve "mutex list shows entry with pid=" "yes" "$( [[ "${_mlist}" == *"list-doc"*p
 ab::mutex::release_all 2>/dev/null || true
 rm -rf "${AB_MUTEX_DIR}"
 
+# ══ non-reentrancy contract (documented in lock.md since 2.3.23) ══
+export AB_LOCK_DIR="$(mktemp -d)"
+ab::lock::acquire "reentr-doc" 0; _v "non-reentrancy: first acquire → 0" 0 $?
+_ab_r1=0; ab::lock::acquire "reentr-doc" 0 2>/dev/null || _ab_r1=$?
+_v "non-reentrancy: same process re-acquire (0s) → 1 immediately" 1 "${_ab_r1}"
+ab::lock::release "reentr-doc"
+ab::lock::acquire "reentr-doc" 0; _v "non-reentrancy: re-acquire after release → 0" 0 $?
+ab::lock::release "reentr-doc"
+_ve "lock.md documents non-re-entrancy" "yes" \
+  "$( grep -q 'not re-entrant' "${AB_ROOT_DIR}/docs/api/modules/lock.md" && echo yes || echo no )"
+rm -rf "${AB_LOCK_DIR}"
+
 echo "VERIFY_RESULT: fails=${FAILS}"
 exit "${FAILS}"

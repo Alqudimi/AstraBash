@@ -18,7 +18,10 @@ ab::crypto::sha256() {
 
 ab::crypto::sha1() {
   local backend
-  backend="$(ab::capability::get "hash_sha1" 2>/dev/null)"
+  # `|| backend=""`: capability::get returns 1 when no backend exists — a bare
+  # assignment would abort the caller under `set -e` before the designed
+  # "No sha1 backend" error path below is ever reached (batch-6 canary).
+  backend="$(ab::capability::get "hash_sha1" 2>/dev/null)" || backend=""
   case "${backend}" in
     sha1sum) printf '%s' "$1" | sha1sum | cut -c1-40 ;;
     openssl) printf '%s' "$1" | openssl dgst -sha1 | awk '{print $NF}' ;;
@@ -33,7 +36,8 @@ ab::crypto::sha1() {
 
 ab::crypto::md5() {
   local backend
-  backend="$(ab::capability::get "hash_md5" 2>/dev/null)"
+  # `|| backend=""`: same set -e contract as sha1 above.
+  backend="$(ab::capability::get "hash_md5" 2>/dev/null)" || backend=""
   case "${backend}" in
     md5sum) printf '%s' "$1" | md5sum | cut -c1-32 ;;
     openssl) printf '%s' "$1" | openssl dgst -md5 | awk '{print $NF}' ;;
@@ -65,10 +69,16 @@ ab::crypto::hmac_sha256() {
   if command -v openssl &>/dev/null; then
     printf '%s' "${msg}" | openssl dgst -sha256 -hmac "${key}" | awk '{print $NF}'
   elif command -v python3 &>/dev/null; then
-    python3 -c "
-import hmac, hashlib, sys
-key = b'${key}'
-msg = b'${msg}'
+    # INJECTION-SAFE: key/msg travel through the environment, never inside
+    # the python source text. Before 2.3.23 both were embedded directly in
+    # the python bytes literals (interpolated between quotes) — a value
+    # containing a quote broke out of the literal and executed arbitrary
+    # python (canary-proven 2026-12-17, same class as the net::port_open
+    # fix in 2.3.22).
+    AB_CRYPTO_HMAC_KEY="${key}" AB_CRYPTO_HMAC_MSG="${msg}" python3 -c "
+import hmac, hashlib, os
+key = os.environ.get('AB_CRYPTO_HMAC_KEY', '').encode('utf-8')
+msg = os.environ.get('AB_CRYPTO_HMAC_MSG', '').encode('utf-8')
 print(hmac.new(key, msg, hashlib.sha256).hexdigest())
 "
   else
@@ -94,7 +104,10 @@ ab::crypto::hash_file() {
 ab::crypto::verify_hash() {
   local path="$1" expected="$2" algo="${3:-sha256}"
   local actual
-  actual="$(ab::crypto::hash_file "${path}" "${algo}")"
+  # `|| actual=""`: hash_file returns 1 for a missing file — capture that as
+  # an empty hash so verify falls through to its rc=1 mismatch contract
+  # instead of aborting the caller under `set -e` (batch-6 canary).
+  actual="$(ab::crypto::hash_file "${path}" "${algo}")" || actual=""
   [[ "${actual}" == "${expected}" ]]
 }
 

@@ -102,30 +102,57 @@ ab::color::bold_green "SUCCESS"
 
 ## 256-Color & True Color
 
-### `ab::color::color256 CODE TEXT`
+### `ab::color::color256 N`
 
-Use a 256-color palette code (0–255).
+Print the foreground escape for a 256-color palette code (0–255). The
+function emits the escape sequence only — print your text around it (or use
+`ab::color::wrap`). `N` outside 0–255 is rejected with a `[color::color256]`
+warning and rc=1 (2.3.23).
 
 ```bash
-ab::color::color256 208 "Orange text"    # 208 = orange
-ab::color::color256 27  "Royal blue"
+printf '%s%s%s' "$(ab::color::color256 208)" "Orange text" "$(ab::color::reset)"
+printf '%s%s%s' "$(ab::color::color256 27)"  "Royal blue"  "$(ab::color::reset)"
 ```
 
-### `ab::color::rgb R G B TEXT`
+### `ab::color::color256_bg N`
 
-True color (24-bit) foreground.
+Same as `color256`, but for the background (48;5 escape). Same 0–255 gate.
+
+### `ab::color::rgb R G B`
+
+Print the truecolor (24-bit) foreground escape for the three channels, each
+validated to 0–255 with a `[color::rgb] channel out of range` warning and
+rc=1 otherwise (2.3.23). Print your text around the escape:
 
 ```bash
-ab::color::rgb 255 165 0 "Orange"
-ab::color::rgb 100 200 100 "Custom green"
+printf '%s%s%s' "$(ab::color::rgb 255 165 0)"   "Orange"        "$(ab::color::reset)"
+printf '%s%s%s' "$(ab::color::rgb 100 200 100)" "Custom green"  "$(ab::color::reset)"
 ```
 
-### `ab::color::bg_rgb R G B TEXT`
+### `ab::color::rgb_bg R G B`
 
-True color background.
+Truecolor background escape (48;2). Same validation contract as `rgb`.
+
+### `ab::color::hex HEXCOLOR` / `ab::color::hex_bg HEXCOLOR`
+
+Convert `#RRGGBB` (leading `#` optional) to the truecolor foreground /
+background escape. Invalid input — anything that is not exactly six hex
+digits — is rejected with a `[color::hex] invalid hex color` warning and
+rc=1 instead of a hard arithmetic abort under `set -e` (2.3.23).
 
 ```bash
-ab::color::bg_rgb 30 30 30 " Dark background "
+printf '%s%s%s' "$(ab::color::hex "#FF5500")"    "Brand orange" "$(ab::color::reset)"
+printf '%s%s%s' "$(ab::color::hex_bg "#1E1E2E")" " dark bg "    "$(ab::color::reset)"
+```
+
+### `ab::color::gradient START_HEX END_HEX TEXT`
+
+Paint TEXT with a per-character truecolor gradient from START_HEX to END_HEX
+(six hex digits each; invalid values are rejected with rc=1, 2.3.23). When
+color is disabled or the terminal lacks truecolor, TEXT is printed unmodified.
+
+```bash
+ab::color::gradient "#FF0000" "#0000FF" "red to blue"
 ```
 
 ---

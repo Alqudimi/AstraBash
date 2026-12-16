@@ -312,6 +312,59 @@ for the trailing-`[[ ]] &&` pattern mechanically (`scan_trailing_and.py`:
   space-separated, negative lengths rejected (impossible on bash arrays);
   `ab::arr::chunk` size 0 (infinite loop) and non-integer sizes rejected.
 
+## FIXED (follow-up round, 2026-12-17 — Audit 6, scope: crypto hmac python-source injection + `set -e` batch 6)
+
+The scheduled development run (05:00 +08:00) continued the `set -e`
+command-substitution hardening across the remaining `modules/` code files
+(ansi/assert/bench/cli/color/crypto/fmt/format/log — cli fully clean, every
+call site is `ab::compat::assoc_get`, which returns 0 on all paths including
+unsafe keys in the legacy fallback) and found a live injection site.
+
+- **Arbitrary python execution through `ab::crypto::hmac_sha256` (critical,
+  canary-confirmed).** The python3 fallback branch embedded MSG and KEY
+  directly into the python source passed to `python3 -c` (interpolated
+  between the quotes of the bytes literals), so any message or key
+  containing a single quote broke out of the literal and ran as python:
+  msg `x'; import os; os.system('touch /tmp/canary'); '` created the
+  canary file before the fix (reproduced in an openssl-less environment so
+  the python branch was selected — the openssl branch always passed values
+  as argv and was never affected). The python source is now a FIXED string;
+  both values flow through `AB_CRYPTO_HMAC_KEY` / `AB_CRYPTO_HMAC_MSG`
+  environment variables (`os.environ.get(...).encode('utf-8')`), the same
+  transport the `net::port_open` fix (2.3.22) uses. Digest parity verified:
+  openssl branch, python branch and a pure-python reference all agree on
+  HMAC-SHA256(key="k1", msg="hello") = 958a91d0…; hostile inputs
+  (quotes/semicolons/backslashes/unicode) now yield valid 64-hex digests
+  instead of a python SyntaxError. Regression: canary-file test +
+  source-level grep + known-digest assertion in `tests/modules/test_crypto.sh`.
+- **`ab::crypto::sha1` / `ab::crypto::md5` — designed error path unreachable
+  under `set -e` (medium).** `backend="$(ab::capability::get …)"` aborted
+  the caller with rc=1 and no message when the capability had no backend;
+  the `*) ab::error::throw "No … backend"` branch below was dead code under
+  errexit. Fixed with `|| backend=""` so the case falls through to the
+  designed `ERR_UNSUPPORTED` throw. Child-shell regression asserts the
+  message (registry-forced `none` backend).
+- **`ab::assert::output_eq` / `output_contains` aborted on a failing
+  command (medium).** `actual="$("$@" 2>/dev/null)"` killed the caller
+  under `set -e` before the comparison — a failing command under test must
+  be recorded as a failed assertion (`Expected: …` message, rc=1), not
+  abort. Fixed with `|| true`.
+- **`ab::bench` — raw `$2: unbound variable` deaths for missing args
+  (low).** `run`/`warmup`/`compare`/`report`/`baseline`/`assert_faster` now
+  emit usage lines (`[bench::X] usage: …`) and reject non-numeric
+  ITERATIONS with rc=1, per the framework's gate convention.
+- **`ab::color::hex` / `hex_bg` / `gradient` — `16#` arithmetic abort on
+  invalid hex (medium).** `local r=$((16#zz))` is a hard arithmetic error
+  under `set -e`. All three now gate `^[0-9A-Fa-f]{6}$` before the
+  arithmetic; `rgb`/`rgb_bg` validate 0-255 channels and `color256`/
+  `color256_bg` validate N — all with WARN + rc=1.
+- **Reviewed and left as-is (benign):** `fmt.sh:434` nests
+  `$(ab::fmt::terminal_width)` inside `$(( ))` — terminal_width provably
+  always returns 0 (tput→COLUMNS fallback chain ends in printf);
+  `fmt::table`'s `row_count=$(… / ncols)` is guarded by the documented
+  `ncols==0 → return 1` early return; `format.sh` divisions are guarded;
+  `log.sh` command substitutions are protected or constant-input.
+
 ## Recommendations (next runs)
 
 1. ~~Migrate the remaining array-name evals (`arr`, `schema`, `ui`, `queue`)

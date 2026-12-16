@@ -133,12 +133,20 @@ ab::color::bg() {
 ab::color::color256() {
   [[ "${_AB_COLOR_ENABLED}" != "1" ]] && return 0
   ((_AB_COLOR_DEPTH < 2)) && return 0
+  if [[ ! "${1:-}" =~ ^[0-9]{1,3}$ ]] || (( ${1} > 255 )); then
+    printf '[color::color256] N out of range: %s (expected 0-255)\n' "${1:-}" >&2
+    return 1
+  fi
   printf '\033[38;5;%dm' "$1"
 }
 
 ab::color::color256_bg() {
   [[ "${_AB_COLOR_ENABLED}" != "1" ]] && return 0
   ((_AB_COLOR_DEPTH < 2)) && return 0
+  if [[ ! "${1:-}" =~ ^[0-9]{1,3}$ ]] || (( ${1} > 255 )); then
+    printf '[color::color256_bg] N out of range: %s (expected 0-255)\n' "${1:-}" >&2
+    return 1
+  fi
   printf '\033[48;5;%dm' "$1"
 }
 
@@ -149,6 +157,17 @@ ab::color::color256_bg() {
 # ---------------------------------------------------------------------------
 ab::color::rgb() {
   [[ "${_AB_COLOR_ENABLED}" != "1" ]] && return 0
+  if (( $# < 3 )); then
+    printf '[color::rgb] usage: ab::color::rgb R G B (each 0-255)\n' >&2
+    return 1
+  fi
+  local _v
+  for _v in "$1" "$2" "$3"; do
+    if [[ ! "${_v}" =~ ^[0-9]{1,3}$ ]] || (( _v > 255 )); then
+      printf '[color::rgb] channel out of range: %s (expected 0-255)\n' "${_v}" >&2
+      return 1
+    fi
+  done
   ((_AB_COLOR_DEPTH < 3)) && {
     # Fallback to closest 256 color
     ab::color::color256 "$(ab::color::_rgb_to_256 "$1" "$2" "$3")"
@@ -159,6 +178,17 @@ ab::color::rgb() {
 
 ab::color::rgb_bg() {
   [[ "${_AB_COLOR_ENABLED}" != "1" ]] && return 0
+  if (( $# < 3 )); then
+    printf '[color::rgb_bg] usage: ab::color::rgb_bg R G B (each 0-255)\n' >&2
+    return 1
+  fi
+  local _v
+  for _v in "$1" "$2" "$3"; do
+    if [[ ! "${_v}" =~ ^[0-9]{1,3}$ ]] || (( _v > 255 )); then
+      printf '[color::rgb_bg] channel out of range: %s (expected 0-255)\n' "${_v}" >&2
+      return 1
+    fi
+  done
   ((_AB_COLOR_DEPTH < 3)) && {
     ab::color::color256_bg "$(ab::color::_rgb_to_256 "$1" "$2" "$3")"
     return
@@ -173,6 +203,13 @@ ab::color::rgb_bg() {
 # ---------------------------------------------------------------------------
 ab::color::hex() {
   local hex="${1#\#}"
+  # Gate BEFORE arithmetic: `16#zz` is a hard arithmetic error that kills the
+  # caller under `set -e` (batch-6 canary). Input domain: exactly six hex
+  # digits, optional leading '#'.
+  if [[ ! "${hex}" =~ ^[0-9A-Fa-f]{6}$ ]]; then
+    printf '[color::hex] invalid hex color: %s (expected RRGGBB)\n' "${hex}" >&2
+    return 1
+  fi
   local r=$((16#${hex:0:2}))
   local g=$((16#${hex:2:2}))
   local b=$((16#${hex:4:2}))
@@ -181,6 +218,11 @@ ab::color::hex() {
 
 ab::color::hex_bg() {
   local hex="${1#\#}"
+  # Gate BEFORE arithmetic: same 16# abort class as hex() above.
+  if [[ ! "${hex}" =~ ^[0-9A-Fa-f]{6}$ ]]; then
+    printf '[color::hex_bg] invalid hex color: %s (expected RRGGBB)\n' "${hex}" >&2
+    return 1
+  fi
   local r=$((16#${hex:0:2}))
   local g=$((16#${hex:2:2}))
   local b=$((16#${hex:4:2}))
@@ -293,6 +335,12 @@ ab::color::gradient() {
     printf '%s' "${text}"
     return
   }
+  # Gate BEFORE arithmetic: invalid hex kills the caller under `set -e`
+  # through the same 16# abort class as hex()/hex_bg() (batch-6 canary).
+  if [[ ! "${start_hex}" =~ ^[0-9A-Fa-f]{6}$ ]] || [[ ! "${end_hex}" =~ ^[0-9A-Fa-f]{6}$ ]]; then
+    printf '[color::gradient] invalid hex color: %s / %s (expected RRGGBB)\n' "${start_hex}" "${end_hex}" >&2
+    return 1
+  fi
   local r1=$((16#${start_hex:0:2}))
   local g1=$((16#${start_hex:2:2}))
   local b1=$((16#${start_hex:4:2}))

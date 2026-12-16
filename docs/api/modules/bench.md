@@ -113,6 +113,11 @@ Fields: `min` / `max` / `avg` (integer mean) / `total`. The line goes to
 - The command's own failures are swallowed (`|| true`), so a broken command
   benchmarks as "fast", not as an error.
 
+Usage gate (2.3.23): fewer than 2 arguments or a non-numeric `ITERATIONS`
+prints `[bench::run] usage: …` / `[bench::run] ITERATIONS must be a number`
+to stderr and returns 1 — instead of the raw `$2: unbound variable` death
+earlier versions produced under `set -u`.
+
 ### Warm-up — `ab::bench::warmup ITERATIONS CMD [ARGS…]`
 
 Runs the command `ITERATIONS` times with **no output at all** — for warming
@@ -121,6 +126,9 @@ caches/bytecode before the measured `run`:
 ```bash
 ab::bench::warmup 2 true && echo "warmed, rc 0"
 ```
+
+Same usage gate as `run`: missing arguments or a non-numeric `ITERATIONS`
+print a usage line to stderr and return 1 (2.3.23).
 
 ### A/B comparison — `ab::bench::compare NAME_A CMD_A NAME_B CMD_B [ITERATIONS]`
 
@@ -138,7 +146,9 @@ ab::bench::compare "fast" fast_impl "slow" slow_impl 3
 ```
 
 Equal averages print `Both are equal` (yellow). The winner line computes
-`(loser - winner) * 100 / loser` as an integer percentage.
+`(loser - winner) * 100 / loser` as an integer percentage. Fewer than 4
+arguments or a non-numeric `ITERATIONS` print
+`[bench::compare] usage: …` to stderr and return 1 (2.3.23).
 
 > **`CMD_A`/`CMD_B` must be a single word** — a function name or an
 > executable. The compare loop calls `ab::bench::time_ms "${cmd_a}"` with the
@@ -177,6 +187,9 @@ ab::bench::report "loop" 3 true
 # [bench::stats] loop  n=3  min=1ms  max=1ms  avg=1ms  stddev=~0ms
 ```
 
+Same usage gate as `run`: fewer than 2 arguments or a non-numeric
+`ITERATIONS` print `[bench::report] usage: …` to stderr and return 1 (2.3.23).
+
 ### Baseline registration — `ab::bench::baseline NAME CMD [ARGS…]`
 
 Times the command once and stores the milliseconds in the module's global
@@ -188,6 +201,9 @@ ab::bench::baseline "myop" true
 # stderr: [bench::baseline] myop = 1ms
 ```
 
+Fewer than 2 arguments print `[bench::baseline] usage: …` to stderr and
+return 1 (2.3.23).
+
 ### Regression gate — `ab::bench::assert_faster NAME CMD [ARGS…]`
 
 Times the command once and compares against the stored baseline:
@@ -197,6 +213,7 @@ Times the command once and compares against the stored baseline:
 | elapsed ≤ baseline | `[bench::assert_faster] PASS: NAME took Xms <= baseline Yms` (stdout) | 0 |
 | elapsed > baseline | `FAIL: NAME took Xms > baseline Yms` (stderr) | 1 |
 | no such baseline | `[bench::assert_faster] no baseline for NAME` (stderr) | 1 |
+| fewer than 2 arguments | `[bench::assert_faster] usage: …` (stderr, 2.3.23) | 1 |
 
 ```bash
 ab::bench::baseline "myop" true

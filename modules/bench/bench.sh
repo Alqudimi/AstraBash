@@ -53,6 +53,14 @@ ab::bench::time_ns() {
 # Run CMD N times, print statistics (min/max/avg/total)
 # ---------------------------------------------------------------------------
 ab::bench::run() {
+  if (( $# < 2 )); then
+    printf '[bench::run] usage: ab::bench::run NAME ITERATIONS CMD [ARGS...]\n' >&2
+    return 1
+  fi
+  if [[ ! "${2}" =~ ^[0-9]+$ ]]; then
+    printf '[bench::run] ITERATIONS must be a number, got: %s\n' "${2}" >&2
+    return 1
+  fi
   local name="$1" iters="$2"
   shift 2
   local times=() total=0 min=999999999 max=0
@@ -85,6 +93,14 @@ ab::bench::run() {
 # ab::bench::warmup ITERATIONS CMD [ARGS...] — run N warm-up iterations
 # ---------------------------------------------------------------------------
 ab::bench::warmup() {
+  if (( $# < 2 )); then
+    printf '[bench::warmup] usage: ab::bench::warmup ITERATIONS CMD [ARGS...]\n' >&2
+    return 1
+  fi
+  if [[ ! "${1}" =~ ^[0-9]+$ ]]; then
+    printf '[bench::warmup] ITERATIONS must be a number, got: %s\n' "${1}" >&2
+    return 1
+  fi
   local iters="$1"
   shift
   local i
@@ -98,7 +114,15 @@ ab::bench::warmup() {
 # Compare two commands and print which is faster
 # ---------------------------------------------------------------------------
 ab::bench::compare() {
+  if (( $# < 4 )); then
+    printf '[bench::compare] usage: ab::bench::compare NAME_A CMD_A NAME_B CMD_B [ITERATIONS]\n' >&2
+    return 1
+  fi
   local name_a="$1" cmd_a="$2" name_b="$3" cmd_b="$4" iters="${5:-10}"
+  if [[ ! "${iters}" =~ ^[0-9]+$ ]]; then
+    printf '[bench::compare] ITERATIONS must be a number, got: %s\n' "${iters}" >&2
+    return 1
+  fi
 
   local total_a=0 total_b=0 i elapsed
 
@@ -194,6 +218,14 @@ ab::bench::stats() {
 # ab::bench::report NAME ITERATIONS CMD [ARGS...] — verbose report to stdout
 # ---------------------------------------------------------------------------
 ab::bench::report() {
+  if (( $# < 2 )); then
+    printf '[bench::report] usage: ab::bench::report NAME ITERATIONS CMD [ARGS...]\n' >&2
+    return 1
+  fi
+  if [[ ! "${2}" =~ ^[0-9]+$ ]]; then
+    printf '[bench::report] ITERATIONS must be a number, got: %s\n' "${2}" >&2
+    return 1
+  fi
   local name="$1" iters="$2"
   shift 2
   local times=() i elapsed
@@ -213,6 +245,10 @@ ab::bench::report() {
 declare -gA _AB_BENCH_BASELINES=()
 
 ab::bench::baseline() {
+  if (( $# < 2 )); then
+    printf '[bench::baseline] usage: ab::bench::baseline NAME CMD [ARGS...]\n' >&2
+    return 1
+  fi
   local name="$1"
   shift
   local ms
@@ -225,6 +261,10 @@ ab::bench::baseline() {
 # ab::bench::assert_faster NAME CMD [ARGS...] — fail if slower than baseline
 # ---------------------------------------------------------------------------
 ab::bench::assert_faster() {
+  if (( $# < 2 )); then
+    printf '[bench::assert_faster] usage: ab::bench::assert_faster NAME CMD [ARGS...]\n' >&2
+    return 1
+  fi
   local name="$1"
   shift
   local baseline="${_AB_BENCH_BASELINES["${name}"]:-}"

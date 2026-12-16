@@ -196,6 +196,42 @@ ab::assert::set_bail 1
 ab::assert::set_bail 0 # restore for safety
 
 # ---------------------------------------------------------------------------
+# Batch-6 hardening (2.3.23): a FAILING command passed to output_eq /
+# output_contains must reach the assertion comparison and be recorded, not
+# abort the caller under `set -e`.
+# ---------------------------------------------------------------------------
+_t_outer_set_e_message() {
+  local name="$1" want="$2" prelude="$3" call="$4"
+  local childf out
+  childf="$(mktemp /tmp/ab_sete_child.XXXXXX)"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -euo pipefail\n'
+    printf 'cd %q\n' "${AB_ROOT_DIR}"
+    printf 'source ./astrabash.sh >/dev/null 2>&1\n'
+    printf '%s\n' "${prelude}"
+    printf '%s 2>&1 || true\n' "${call}"
+    printf 'echo SETE-CHILD-DONE\n'
+  } >"${childf}"
+  out="$(bash "${childf}" 2>/dev/null || true)"
+  rm -f "${childf}"
+  if [[ "${out}" == *"${want}"* ]]; then
+    _outer_ok "${name}"
+  else
+    _outer_fail "${name}" "${want}" "designed message missing (silent set -e abort?)"
+  fi
+}
+
+_t_outer_set_e_message "output_eq: failing command reaches eq comparison" \
+  "Expected: hello" \
+  "ab::import assert >/dev/null 2>&1" \
+  "ab::assert::output_eq t1 hello false"
+_t_outer_set_e_message "output_contains: failing command reaches contains" \
+  "contains 'needle'" \
+  "ab::import assert >/dev/null 2>&1" \
+  "ab::assert::output_contains t1 needle false"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Outer Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${_OUTER_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${_OUTER_FAILED}"

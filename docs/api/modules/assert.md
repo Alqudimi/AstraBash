@@ -165,6 +165,12 @@ ab::assert::true  "service responds"      curl -sf http://localhost:8080/health
 | `ab::assert::output_eq NAME EXPECTED CMD…` | CMD's stdout equals `EXPECTED` exactly |
 | `ab::assert::output_contains NAME NEEDLE CMD…` | CMD's stdout contains `NEEDLE` |
 
+`output_eq` / `output_contains` are **set -e safe for failing commands**
+(2.3.23): when CMD itself exits non-zero, the capture survives, the
+comparison still runs, and the mismatch is recorded as a normal failed
+assertion (`✖ FAIL` + `Expected:` message, rc=1). Earlier versions aborted
+the caller at the raw capture assignment under `set -e`.
+
 ```bash
 touch /tmp/artifact.txt; mkdir -p /tmp/build
 ab::assert::file_exists "artifact" /tmp/artifact.txt    # rc 0
@@ -179,6 +185,13 @@ ab::assert::exits_ok "true" true                        # rc 0
 ab::assert::exits_fail "false" false                    # rc 0
 ab::assert::output_eq "echo hello" "hello" echo hello   # rc 0
 ab::assert::output_contains "ell" ell echo hello        # rc 0
+
+# A FAILING command is recorded as a failed assertion — never an abort:
+ab::assert::output_eq "t1" "hello" false 2>/dev/null || echo "rc=$?"
+#   ✖ FAIL  t1
+#          Expected: hello
+#          Got:      ''
+# rc=1
 ```
 
 ```bash

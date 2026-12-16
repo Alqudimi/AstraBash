@@ -50,21 +50,32 @@ CACHE_KEY="$(ab::crypto::md5 "user:${USER_ID}:profile")"
 
 ## HMAC
 
-### `ab::crypto::hmac_sha256 KEY MESSAGE`
+### `ab::crypto::hmac_sha256 MESSAGE KEY`
 
-Compute HMAC-SHA256.
+Compute HMAC-SHA256 of MESSAGE with KEY. Argument order is **MESSAGE first,
+KEY second**. The digest is identical regardless of which backend provides
+it (`openssl` or `python3`): both are HMAC-SHA256 over raw bytes, so values
+containing quotes, semicolons, backslashes or unicode are safe inputs
+(since 2.3.23 the python fallback passes both values through environment
+variables and never interpolates them into the python source).
 
 ```bash
-SIG="$(ab::crypto::hmac_sha256 "${SECRET_KEY}" "${REQUEST_BODY}")"
+SIG="$(ab::crypto::hmac_sha256 "${REQUEST_BODY}" "${SECRET_KEY}")"
+# 64 lowercase hex characters, e.g. 958a91d0…  for msg="hello" key="k1"
 ```
 
-### `ab::crypto::verify_hmac KEY MESSAGE EXPECTED`
+### HMAC verification (recompute and compare)
 
-Verify an HMAC signature (timing-safe comparison).
+There is no dedicated `verify_hmac` function — verification is a recompute
+plus string comparison, which is deterministic and side-effect free:
 
 ```bash
-ab::crypto::verify_hmac "${SECRET_KEY}" "${BODY}" "${SIGNATURE}" || \
+EXPECTED_SIG="$(ab::crypto::hmac_sha256 "${BODY}" "${SECRET_KEY}")"
+if [[ "${SIG}" == "${EXPECTED_SIG}" ]]; then
+  echo "signature valid"
+else
   ab::log::fatal "Invalid HMAC signature — request rejected"
+fi
 ```
 
 ---
@@ -209,7 +220,7 @@ sign_request() {
 
   ts="$(date +%s)"
   nonce="$(ab::crypto::random_hex 16)"
-  sig="$(ab::crypto::hmac_sha256 "${API_SECRET}" "${method}:${path}:${ts}:${nonce}:${body}")"
+  sig="$(ab::crypto::hmac_sha256 "${method}:${path}:${ts}:${nonce}:${body}" "${API_SECRET}")"
 
   printf '%s %s %s %s' "${ts}" "${nonce}" "${sig}" "${body}"
 }

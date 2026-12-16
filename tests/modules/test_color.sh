@@ -115,6 +115,55 @@ THEMES="$(ab::color::theme_list)"
 [[ "${THEMES}" == *"solarized"* ]] && _t_ok "theme_list has 'solarized'" || _t_fail "theme_list has 'solarized'"
 
 # ---------------------------------------------------------------------------
+# Batch-6 hardening (2.3.23): validation gates before `16#` arithmetic and
+# range checks — invalid input reaches the designed warning instead of a
+# silent set -e abort.
+# ---------------------------------------------------------------------------
+_t_set_e_message() {
+  local name="$1" want="$2" prelude="$3" call="$4"
+  local childf out
+  childf="$(mktemp /tmp/ab_sete_child.XXXXXX)"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -euo pipefail\n'
+    printf 'cd %q\n' "${AB_ROOT_DIR}"
+    printf 'source ./astrabash.sh >/dev/null 2>&1\n'
+    printf '%s\n' "${prelude}"
+    printf '%s 2>&1 || true\n' "${call}"
+    printf 'echo SETE-CHILD-DONE\n'
+  } >"${childf}"
+  out="$(bash "${childf}" 2>/dev/null || true)"
+  rm -f "${childf}"
+  if [[ "${out}" == *"${want}"* ]]; then
+    _t_ok "${name}"
+  else
+    _t_fail "${name}" "${want}" "designed message missing"
+  fi
+}
+
+_t_hdr "Validation gates (2.3.23)"
+
+_t_set_e_message "hex: invalid hex reaches warning" \
+  "invalid hex color" "ab::import color >/dev/null 2>&1" "ab::color::hex zz"
+_t_set_e_message "hex_bg: short hex reaches warning" \
+  "invalid hex color" "ab::import color >/dev/null 2>&1" "ab::color::hex_bg '#12345'"
+_t_set_e_message "gradient: invalid start hex reaches warning" \
+  "invalid hex color" "ab::import color >/dev/null 2>&1; _AB_COLOR_ENABLED=1; _AB_COLOR_DEPTH=3" "ab::color::gradient zz ff0000 hi"
+_t_set_e_message "rgb: channel out of range reaches warning" \
+  "channel out of range" "ab::import color >/dev/null 2>&1; _AB_COLOR_ENABLED=1; _AB_COLOR_DEPTH=3" "ab::color::rgb 999 0 0"
+_t_set_e_message "rgb_bg: channel out of range reaches warning" \
+  "channel out of range" "ab::import color >/dev/null 2>&1; _AB_COLOR_ENABLED=1; _AB_COLOR_DEPTH=3" "ab::color::rgb_bg 0 0 300"
+_t_set_e_message "color256: N out of range reaches warning" \
+  "out of range" "ab::import color >/dev/null 2>&1; _AB_COLOR_ENABLED=1; _AB_COLOR_DEPTH=2" "ab::color::color256 300"
+
+_HEXRC=0
+ab::color::hex FF5500 >/dev/null || _HEXRC=$?
+_t_eq "hex: valid input still rc=0" "0" "${_HEXRC}"
+_COLOR256RC=0
+_AB_COLOR_ENABLED=1 _AB_COLOR_DEPTH=2 ab::color::color256 16 >/dev/null || _COLOR256RC=$?
+_t_eq "color256: valid N still rc=0" "0" "${_COLOR256RC}"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

@@ -292,7 +292,10 @@ ab::assert::output_eq() {
   local name="$1" expected="$2"
   shift 2
   local actual
-  actual="$("$@" 2>/dev/null)"
+  # `|| true`: a FAILING command under test must reach the comparison and be
+  # recorded as a failed assertion, not abort the caller under `set -e`
+  # (batch-6 canary: `ab::assert::output_eq t1 hello false` killed the shell).
+  actual="$("$@" 2>/dev/null)" || true
   ab::assert::eq "${name}" "${expected}" "${actual}"
 }
 
@@ -300,7 +303,8 @@ ab::assert::output_contains() {
   local name="$1" needle="$2"
   shift 2
   local actual
-  actual="$("$@" 2>/dev/null)"
+  # `|| true`: same failing-command contract as output_eq above.
+  actual="$("$@" 2>/dev/null)" || true
   ab::assert::contains "${name}" "${actual}" "${needle}"
 }
 

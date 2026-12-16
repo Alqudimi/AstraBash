@@ -6,6 +6,92 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.23] — 2026-12-17
+
+### Security
+- **`ab::crypto::hmac_sha256` — the python3 fallback branch interpolated MSG
+  and KEY directly into the python source passed to `python3 -c`, so any
+  value containing a single quote executed arbitrary python code.** A
+  message like `x'; import os; os.system('touch /tmp/canary'); '` broke out
+  of the bytes literal and created the canary (canary-proven before the fix
+  in an openssl-less environment, where the python branch is selected; the
+  openssl branch always passed values as argv and was never affected). The
+  python source is now a fixed string and both values travel through the
+  `AB_CRYPTO_HMAC_KEY` / `AB_CRYPTO_HMAC_MSG` environment variables — the
+  same transport as the `net::port_open` fix (2.3.22). Digest parity across
+  backends verified: openssl branch, python branch and a pure-python
+  reference agree on HMAC-SHA256(key="k1", msg="hello"); hostile inputs
+  (quotes/semicolons/backslashes/unicode) now produce valid 64-hex digests
+  instead of a python SyntaxError. Regression coverage in
+  `tests/modules/test_crypto.sh`: canary-file non-execution, source-level
+  grep, known-digest assertion, hostile-input shape checks.
+
+### Fixed
+- **`set -e` hardening — batch 6 (remaining `modules/` code files:
+  ansi/assert/bench/cli/color/crypto/fmt/format/log).** Every candidate
+  reproduced deterministically before fixing (child shell under bare
+  `set -euo pipefail`):
+  - `ab::crypto::sha1` / `ab::crypto::md5`: the designed
+    `ERR_UNSUPPORTED "No … backend"` path was unreachable under errexit —
+    `backend="$(ab::capability::get …)"` aborted the caller silently when
+    the capability had no backend. Fixed with `|| backend=""`; a
+    registry-forced `none` backend in the tests now asserts the throw
+    message instead of a silent rc=1.
+  - `ab::crypto::verify_hash`: `actual="$(hash_file …)"` hardened with
+    `|| actual=""` so a missing file falls through to the documented rc=1
+    mismatch contract (style hardening; observable rc unchanged).
+  - `ab::assert::output_eq` / `output_contains`: a failing command under
+    test aborted the caller at the raw capture instead of recording a
+    failed assertion. Fixed with `|| true`; the `✖ FAIL` message and rc=1
+    now always reach the caller.
+  - `ab::color::hex` / `hex_bg` / `gradient`: `local r=$((16#zz))` was a
+    hard arithmetic abort under `set -e`. All three now gate
+    `^[0-9A-Fa-f]{6}$` before the arithmetic (WARN + rc=1).
+  - `ab::color::rgb` / `rgb_bg` / `color256` / `color256_bg`: channel/N
+    range gates (0–255, WARN + rc=1) replace silent garbage escapes.
+  - `ab::bench::run` / `warmup` / `compare` / `report` / `baseline` /
+    `assert_faster`: missing required arguments produced a raw
+    `$2: unbound variable` death under `set -u`; each now prints a
+    `[bench::X] usage: …` line and rejects non-numeric ITERATIONS with
+    rc=1.
+- Reviewed and left as-is (documented in `docs/security/audit-log.md`,
+  Audit 6): `fmt.sh` nested `$(ab::fmt::terminal_width)` inside arithmetic
+  (provably always rc 0), `fmt::table` division (guarded by the
+  `ncols==0 → return 1` contract), `format.sh` divisions (guarded),
+  `cli.sh` (all sites go through `ab::compat::assoc_get`, rc=0 on every
+  path including unsafe keys in the legacy fallback), `log.sh`
+  (protected or constant-input).
+
+### Documentation
+- `docs/api/modules/lock.md`: new "Not re-entrant" section for
+  `ab::lock::acquire` with the verified contract table (re-acquire with
+  `TIMEOUT_S=0` → rc=1 immediately; with a timeout → rc=1 after the full
+  wait; release + acquire → rc=0) and correct patterns (`ab::lock::with`,
+  explicit re-entry flag). Four new assertions in
+  `scripts/verify_lock_mutex_docs.sh` (40 total, green).
+- `docs/api/modules/crypto.md`: fixed the inverted `hmac_sha256` signature
+  (it is **MESSAGE KEY**, not KEY MESSAGE — the old examples signed with
+  swapped arguments), removed the ghost `ab::crypto::verify_hmac` function
+  and documented the real recompute-and-compare verification pattern, and
+  corrected the production example's argument order.
+- `docs/api/modules/color.md`: rewrote the 256-color/truecolor sections on
+  the real API — `color256 N` / `rgb R G B` emit escapes only (the old
+  `TEXT` argument never existed), the ghost `bg_rgb` name is now the real
+  `rgb_bg`, and `hex` / `hex_bg` / `gradient` are documented with the new
+  validation gates.
+- `docs/api/modules/bench.md` / `assert.md`: documented the new usage gates
+  and the set -e safe failing-command contract.
+- `docs/security/audit-log.md`: Audit 6 entry for this round.
+
+### Tests
+- `tests/modules/test_crypto.sh` 26→34, `test_color.sh` 15→23,
+  `test_bench.sh` 10→17, `test_assert.sh` 30→32: child-shell
+  `set -euo pipefail` message helpers assert that every designed error path
+  is reachable (the batch-6 canary method), plus the hmac injection
+  regression suite. Full suite: 70/70 green.
+
+---
+
 ## [2.3.22] — 2026-12-17
 
 ### Security
