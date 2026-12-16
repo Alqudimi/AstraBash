@@ -74,6 +74,39 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   (cross-process subshell scenario) and acquire timeout — start with the
   full `[mutex]` tag, matched as literal bytes.
 
+### Documentation
+- **`docs/api/modules/bench.md` and `docs/api/modules/cli.md` rebuilt on
+  the real API** (rebuild-queue entries #1 and #2, docs-only — no code
+  changes): bench.md now documents all 9 real functions (`time_ms`,
+  `time_ns`, `run`, `warmup`, `compare`, `stats`, `report`, `baseline`,
+  `assert_faster`) instead of 9 fictional names (`boot_modes`,
+  `compare_all`, `export`, `get_stat`, `run_bash`, `start_timer`,
+  `stop_timer`, `time`, `time_block`); cli.md now documents all 18 real
+  functions instead of 15 fictional names (`arg`, `arg_get`, `description`,
+  `dispatch`, `example`, `flag`, `flag_set`, `get`, `get_or_default`,
+  `name`, `option`, `parse_or_exit`, `rest_args`, `rest_get`, `subcommand`)
+  and a fabricated "exits with code 2 on parse error" behavior — the real
+  parser has no error mode. Every example executed before publication.
+  The verification (`scripts/verify_bench_cli_docs.sh`, 102 assertions,
+  committed) surfaced real contract subtleties now documented on both
+  pages: `bench::compare` accepts single-word commands only, `run` with 0
+  iterations prints the `min=999999999` sentinel, baseline messages go to
+  stderr with the `[bench::assert_faster] no baseline for …` prefix, the
+  cli parser hard-wires bare `-h`/`-v`/`--help`/`--version` to the
+  built-in flags (reserved shorts), options consume the next token
+  blindly, and `run` passes exactly one empty-string argument to handlers
+  when no positionals exist.
+- **Arabic parallel pages `bench.ar.md` and `cli.ar.md` added** (full
+  faithful translations with the same executed examples) — Arabic API
+  pages now total 11; both added to the mkdocs nav.
+- **`scripts/execute_doc_examples.sh` extended** to also execute the six
+  complete-script examples of the new pages — all twelve published
+  examples across the four tracked pages run 12/12 as published.
+- **`docs/api/accuracy-audit.md` updated**: bench/cli moved from the
+  rebuild queue to the Fixed table — queue now 29 pages / 326 real ghost
+  references of 441 scanner hits (115 intentional warnings, recounted
+  empirically per page); Arabic mirror section updated.
+
 ---
 
 ## [2.3.21] — 2026-12-16
