@@ -189,7 +189,10 @@ ab::proc::lock_pid() {
   local pidfile="$1"
   if [[ -f "${pidfile}" ]]; then
     local existing_pid
-    existing_pid="$(cat "${pidfile}" 2>/dev/null)"
+    # "|| printf ''" (2.3.22 set -e hardening): TOCTOU-safe — the pid file
+    # can vanish between the test and the read; an empty value then falls
+    # through to the dead-pid path (kill -0 "" fails) and a clean re-lock.
+    existing_pid="$(cat "${pidfile}" 2>/dev/null || printf '')"
     if kill -0 "${existing_pid}" 2>/dev/null; then
       ab::error::throw "${AB_ERR_GENERIC}" "Process already running (pid=${existing_pid})"
       return 1

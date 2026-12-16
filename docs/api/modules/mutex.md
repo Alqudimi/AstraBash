@@ -33,7 +33,7 @@ ab::mutex::acquire "database" 0 || echo "busy — skipping"
 
 ### `ab::mutex::release NAME`
 
-Release a named mutex. **Two ownership proofs** are required; anything that fails either is refused with a `[mutex] WARN: release refused, ...` on stderr and rc=1. Nobody can delete someone else's mutex.
+Release a named mutex. **Two ownership proofs** are required; anything that fails either is refused with a `[m[mutex] WARN: release refused, ...` on stderr and rc=1. Nobody can delete someone else's mutex.
 
 1. **Token match** — the random token this process minted at acquire time (closes the verify-then-delete race: a directory re-created by another process carries a different token and is never deleted by our release).
 2. **PID match** — the recorded owner PID must equal this process's `BASHPID` (`${BASHPID:-${$}}`); a child subshell inherits the parent's token store, so the PID check is what stops a child from releasing a parent's lock.

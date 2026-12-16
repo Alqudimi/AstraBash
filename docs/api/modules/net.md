@@ -107,12 +107,22 @@ ab::net::txt_records example.com
 
 ## Port Operations
 
-### `ab::net::port_open PORT`
+### `ab::net::port_open HOST PORT [TIMEOUT]`
 
-Exit 0 if the port is bound on the local machine.
+Exit 0 if `HOST:PORT` accepts a connection. Backend is auto-detected
+(`nc` → `nmap` → `python3` → bash `/dev/tcp`). Since 2.3.22 the python3
+backend passes host/port/timeout through environment variables — the
+interpreter source is a fixed string, so a crafted host string can never
+be executed as code (the host was previously interpolated into the Python
+source, a confirmed code-injection surface; see CHANGELOG 2.3.22). `PORT`
+and `TIMEOUT` must be integers — violations answer a clean rc=1 with a
+`[net] WARN` on stderr. A missing port-check backend falls through to the
+generic `/dev/tcp` probe instead of aborting under `set -e`.
 
 ```bash
-ab::net::port_open 8080 && ab::log::info "Server already running on :8080"
+ab::net::port_open 127.0.0.1 8080 && ab::log::info "Server already running on :8080"
+ab::net::port_open "db.internal.example" 5432 5 || ab::log::fatal "Postgres not reachable"
+ab::net::port_open "db.internal.example" not-a-port 5; # rc=1 + [net] WARN (no crash)
 ```
 
 ### `ab::net::port_available PORT`

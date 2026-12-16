@@ -106,5 +106,10 @@ ab::clipboard::copy_file() {
     printf '[clipboard] ERROR: file not found: %s\n' "${path}" >&2
     return 1
   fi
-  ab::clipboard::copy "$(cat "${path}")"
+  # "|| printf ''" (2.3.22 set -e hardening): TOCTOU-safe — a file that
+  # vanishes between the existence check and the read degrades to an empty
+  # copy instead of aborting the caller under set -e.
+  local content
+  content="$(cat "${path}" 2>/dev/null || printf '')"
+  ab::clipboard::copy "${content}"
 }

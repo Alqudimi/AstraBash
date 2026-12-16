@@ -321,7 +321,8 @@ ab::task::wait() {
     cb="$(ab::compat::assoc_get _AB_TASK_ON_DONE "${task_id}" 2>/dev/null)"
     if [[ -z "${cb}" ]]; then
       local cb_file="${_AB_TASK_TMPDIR}/${task_id}.on_done"
-      [[ -f "${cb_file}" ]] && cb="$(cat "${cb_file}" 2>/dev/null)"
+      # || printf '': TOCTOU with concurrent task cleanup (see wait)
+      [[ -f "${cb_file}" ]] && cb="$(cat "${cb_file}" 2>/dev/null || printf '')"
     fi
     [[ -n "${cb}" ]] && ab::compat::function_exists "${cb}" && "${cb}" "${task_id}" || true
   else
@@ -330,7 +331,8 @@ ab::task::wait() {
     cb="$(ab::compat::assoc_get _AB_TASK_ON_FAIL "${task_id}" 2>/dev/null)"
     if [[ -z "${cb}" ]]; then
       local cb_file="${_AB_TASK_TMPDIR}/${task_id}.on_fail"
-      [[ -f "${cb_file}" ]] && cb="$(cat "${cb_file}" 2>/dev/null)"
+      # || printf '': TOCTOU with concurrent task cleanup (see wait)
+      [[ -f "${cb_file}" ]] && cb="$(cat "${cb_file}" 2>/dev/null || printf '')"
     fi
     [[ -n "${cb}" ]] && ab::compat::function_exists "${cb}" && "${cb}" "${task_id}" "${rc}" || true
   fi
@@ -485,7 +487,8 @@ ab::task::cancel() {
   pid="$(ab::compat::assoc_get _AB_TASK_PIDS "${task_id}" 2>/dev/null)"
   if [[ -z "${pid}" ]]; then
     local pid_file="${_AB_TASK_TMPDIR}/${task_id}.pid"
-    [[ -f "${pid_file}" ]] && pid="$(cat "${pid_file}" 2>/dev/null)"
+    # || printf '': TOCTOU with concurrent task cleanup (see wait)
+    [[ -f "${pid_file}" ]] && pid="$(cat "${pid_file}" 2>/dev/null || printf '')"
   fi
   [[ -z "${pid}" ]] && return 1
   kill -TERM "${pid}" 2>/dev/null || kill -KILL "${pid}" 2>/dev/null || true
@@ -541,7 +544,8 @@ ab::task::is_running() {
     pid="$(ab::compat::assoc_get _AB_TASK_PIDS "${task_id}" 2>/dev/null)"
     if [[ -z "${pid}" ]]; then
       local pid_file="${_AB_TASK_TMPDIR}/${task_id}.pid"
-      [[ -f "${pid_file}" ]] && pid="$(cat "${pid_file}" 2>/dev/null)"
+      # || printf '': TOCTOU with concurrent task cleanup (see wait)
+      [[ -f "${pid_file}" ]] && pid="$(cat "${pid_file}" 2>/dev/null || printf '')"
     fi
     # Process still alive or we don't know PID yet — treat as running
     [[ -z "${pid}" ]] || kill -0 "${pid}" 2>/dev/null

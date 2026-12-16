@@ -105,6 +105,69 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+_t_hdr "Port Open — injection & argument gates (2.3.22 regressions)"
+
+# INJECTION regression (fixed 2.3.22, reproduced first by a canary): the
+# python3 backend used to interpolate ${host} INTO the Python source, so a
+# crafted host executed arbitrary code. The host below breaks out of the old
+# template and would create the canary file; after the fix it must never be
+# created and the probe must simply report closed.
+CANARY_FILE="$(mktemp -u /tmp/ab_net_inject_test.XXXXXX)"
+EVIL_HOST="127.0.0.1', __import__('os').system('touch ${CANARY_FILE}'), 'x"
+if ab::net::port_open "${EVIL_HOST}" "65534" 1 2>/dev/null; then
+  _t_skip "port_open: crafted host unexpectedly 'open' (skip)"
+else
+  _t_ok "port_open: crafted host returns closed rc"
+fi
+if [[ -e "${CANARY_FILE}" ]]; then
+  _t_fail "port_open: injected code did NOT run (canary absent)" "absent" "present"
+  rm -f "${CANARY_FILE}"
+else
+  _t_ok "port_open: injected code did NOT run (canary absent)"
+fi
+
+# Argument gates: non-integer port/timeout are a clean rc=1 WARN — never a
+# crash and never injected source (they used to reach the python template
+# verbatim and /dev/tcp as garbage).
+rc=0; ab::net::port_open "127.0.0.1" "99999999999); import os" 1 >/dev/null 2>&1 || rc=$?
+_t_eq "port_open: non-integer hostile port -> rc=1" "1" "${rc}"
+rc=0; ab::net::port_open "127.0.0.1" "abc" 1 >/dev/null 2>&1 || rc=$?
+_t_eq "port_open: alphabetic port -> rc=1" "1" "${rc}"
+rc=0; ab::net::port_open "127.0.0.1" "65534" "2s" >/dev/null 2>&1 || rc=$?
+_t_eq "port_open: non-integer timeout -> rc=1" "1" "${rc}"
+rc=0; ab::net::port_open "127.0.0.1" "65534" "" >/dev/null 2>&1 || rc=$?
+_t_eq "port_open: empty timeout -> rc=1" "1" "${rc}"
+
+# Happy path through the python3 backend: a REAL open port must be detected.
+# Bind a listener on a random loopback port for the duration of the probe.
+LISTENER_PORT=""
+if command -v python3 &>/dev/null; then
+  python3 -c "
+import socket, sys
+s = socket.socket()
+s.bind(('127.0.0.1', 0))
+s.listen(1)
+print(s.getsockname()[1])
+import time; time.sleep(6)
+" >/tmp/ab_net_listener.$$ 2>/dev/null &
+LISTENER_PID=$!
+  sleep 0.5
+  LISTENER_PORT="$(head -1 /tmp/ab_net_listener.$$ 2>/dev/null || printf '')"
+  if [[ "${LISTENER_PORT}" =~ ^[0-9]+$ ]]; then
+    if ab::net::port_open "127.0.0.1" "${LISTENER_PORT}" 3 2>/dev/null; then
+      _t_ok "port_open: live loopback listener detected open"
+    else
+      _t_fail "port_open: live loopback listener detected open" "open" "closed"
+    fi
+  else
+    _t_skip "port_open: listener did not report a port (skip)"
+  fi
+  kill "${LISTENER_PID}" 2>/dev/null || true
+  wait "${LISTENER_PID}" 2>/dev/null || true
+  rm -f "/tmp/ab_net_listener.$$"
+fi
+
+# ---------------------------------------------------------------------------
 _t_hdr "DNS Lookup"
 
 if command -v dig &>/dev/null || command -v nslookup &>/dev/null || command -v host &>/dev/null || command -v getent &>/dev/null; then

@@ -87,7 +87,10 @@ ab::template::load_partial() {
   local name="$1" file="$2"
   [[ -f "${file}" ]] || return 1
   local content
-  content="$(cat "${file}" 2>/dev/null)"
+  # "|| printf ''" (2.3.22 set -e hardening): the [[ -f ]] guard narrows but
+  # never closes the TOCTOU window (the file can vanish between the test and
+  # the read) — a lost race must yield an empty partial, not an abort.
+  content="$(cat "${file}" 2>/dev/null || printf '')"
   ab::compat::assoc_set _AB_TPL_PARTIALS "${name}" "${content}"
 }
 
@@ -418,7 +421,8 @@ ab::template::render_file() {
     return 1
   }
   local content
-  content="$(cat "${file}" 2>/dev/null)"
+  # "|| printf ''" (2.3.22 set -e hardening): TOCTOU-safe — see load_partial.
+  content="$(cat "${file}" 2>/dev/null || printf '')"
   ab::template::render "${content}"
 }
 
@@ -442,7 +446,8 @@ ab::template::include() {
   local file="$1"
   [[ -f "${file}" ]] || return 1
   local content
-  content="$(cat "${file}" 2>/dev/null)"
+  # "|| printf ''" (2.3.22 set -e hardening): TOCTOU-safe — see load_partial.
+  content="$(cat "${file}" 2>/dev/null || printf '')"
   ab::template::render "${content}"
 }
 

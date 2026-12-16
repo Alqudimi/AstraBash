@@ -6,6 +6,76 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.22] — 2026-12-17
+
+### Security
+- **`ab::net::port_open` — the python3 backend interpolated the HOST (and
+  port, timeout) arguments directly into the Python source passed to
+  `python3 -c`, so a crafted host executed arbitrary code.** A host like
+  `127.0.0.1', __import__('os').system('cmd'), 'x` broke out of the
+  `s.connect_ex(('${host}', ${port}))` string literal and ran as Python
+  (reproduced before the fix with a canary: `touch` executed from an
+  injected `__import__('os').system(...)`; the nc/nmap backends were never
+  affected — they pass values as argv). The Python source is now a FIXED
+  string and all three inputs flow through environment variables
+  (`AB_NET_PROBE_HOST/PORT/TIMEOUT`): data can never become code again,
+  for any host string (IPv6 zone ids, hostnames, adversarial text alike).
+
+### Fixed
+- **`ab::net::port_open` argument gates + set -e hardening.** Non-integer
+  port/timeout arguments used to reach the interpreter template and
+  `/dev/tcp` verbatim (bad substitution / garbage under `set -e`); both are
+  now strict integers with a clean `[net] WARN` and rc=1. A missing
+  `port_check` capability (the `ab::capability::get` rc=1 path) used to
+  abort the caller under `set -e` instead of falling through to the generic
+  `/dev/tcp` case. `ab::net::my_ip` and `ab::net::public_ip` substitution
+  pipelines gained `|| printf ''` guards so a failed tool or offline HTTP
+  backend degrades to the documented fallbacks (`unknown`, next service)
+  instead of aborting the caller via a failed assignment (pipefail
+  propagates the rc).
+- **`modules/mutex` — stderr prefixes were truncated (`utex]`) since the
+  initial commit.** Both user-facing messages — the acquire timeout and the
+  release refusal — printed `utex] ...` instead of `[mutex] ...` (every
+  other module prints `[name] ...`; the docs page had even quoted the
+  mangled output verbatim). Both prefixes are now the full `[mutex]` tag,
+  and `docs/api/modules/mutex.md` quotes the real bytes. Byte-checked with
+  `od -c` on live stderr.
+- **`scripts/execute_doc_examples.sh` — a fence rendered inside a
+  blockquote (`> ```bash`) shifted the parity of the whole page and
+  silently misaligned every example block index** (root fix for the
+  2026-12-16 workaround; the old extractor split the raw text on ` ```
+  anywhere, so the quoted fence was counted). Extraction is now line-based:
+  a fence opens/closes a block only at line start (CommonMark, up to three
+  leading spaces) and blockquote lines are skipped entirely — they can
+  never touch the block list. A built-in self-test feeds the extractor a
+  synthetic page whose first fence IS a blockquote and asserts the real
+  block extracts (EXTRACTOR-SELFTEST-OK); all 6 published examples still
+  execute 6/6 and verify_ansi_assert_docs.sh stays green (114 assertions).
+
+### Hardening (set -e command-substitution batch — modules fifth wave)
+- **9 TOCTOU-safe reads** (`|| printf ''` after the existence guard — the
+  file can vanish between `[[ -f ]]` and `cat`): `ab::template::
+  load_partial/render_file/include` (3), `ab::os::name` redhat-release
+  fallback (1), `ab::clipboard::copy_file` (1), `ab::proc::lock_pid` pid
+  file (1), the spinner loop's state-file read (1 — the file is deleted by
+  `::stop`, the normal shutdown path, mid-iteration) and the 4 remaining
+  task.sh pid/callback reads (`cancel`, `is_running`, done/fail callback
+  lookup — completing the convention already used by status/exit_code).
+
+### Tests
+- **7 regression assertions in `tests/modules/test_net.sh`** (injection &
+  argument-gate section): the crafted host runs and leaves no canary file
+  while rc stays 1 (closed); hostile port / alphabetic port / non-integer
+  timeout / empty timeout each answer a clean rc=1; and a REAL loopback
+  listener (python3-bound socket on a random port) is still detected open
+  through the new env-passing backend.
+- **4 regression assertions in `tests/runtime/test_mutex.sh`** (stderr
+  prefix section, 20 total): both user-facing messages — release refusal
+  (cross-process subshell scenario) and acquire timeout — start with the
+  full `[mutex]` tag, matched as literal bytes.
+
+---
+
 ## [2.3.21] — 2026-12-16
 
 ### Fixed

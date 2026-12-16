@@ -95,7 +95,11 @@ _ab_spin_loop() {
 
   while [[ -f "${state_file}" ]]; do
     local current_label
-    current_label="$(cat "${state_file}" 2>/dev/null)"
+    # "|| printf ''" (2.3.22 set -e hardening): the state file is deleted by
+    # ::stop — the normal shutdown path. Deleting it between this loop's
+    # [[ -f ]] test and the read used to abort the whole caller under
+    # set -e; a lost race now falls back to the last label (empty → label).
+    current_label="$(cat "${state_file}" 2>/dev/null || printf '')"
     [[ -z "${current_label}" ]] && current_label="${label}"
 
     local frame="${frames[$((i % n_frames))]}"

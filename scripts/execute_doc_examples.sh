@@ -24,14 +24,36 @@ extract_block() {
   python3 - "$1" "$3" "$4" "$2" <<'PY'
 import sys
 page, idx, sig, out = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
-text = open(page, encoding='utf-8').read()
-segs = text.split('```')
+lines = open(page, encoding='utf-8').read().split('\n')
+
+# Fence counting is LINE-BASED (root fix, 2.3.22): a fence only opens or
+# closes a code block when the ``` appears at the start of a line (up to
+# three leading spaces, per CommonMark). The old approach split the raw
+# text on '```' anywhere — a FENCE RENDERED INSIDE A BLOCKQUOTE
+# ("> ```bash") shifted the parity of the whole page and silently
+# misaligned every block index (observed live when a quoted snippet was
+# added to ansi.md). Blockquote lines are prose renderings: skipped
+# entirely, so they can never touch the block list.
 codes = []
-for i in range(1, len(segs) - 1, 2):
-    seg = segs[i]
-    if seg.startswith('bash'):
-        body = seg.split('\n', 1)[1] if '\n' in seg else ''
-        codes.append(body)
+in_code = False
+collect = False
+cur = []
+for line in lines:
+    stripped = line.lstrip(' ')
+    if stripped.startswith('>'):
+        continue
+    if not in_code and stripped.startswith('```'):
+        in_code = True
+        collect = (stripped[3:].strip() == 'bash')
+        cur = []
+    elif in_code and stripped.startswith('```'):
+        in_code = False
+        if collect:
+            codes.append('\n'.join(cur))
+        collect = False
+    elif in_code and collect:
+        cur.append(line)
+
 if idx >= len(codes):
     sys.exit(f"EXTRACT-ERROR: block {idx} requested, page has {len(codes)} bash blocks")
 body = codes[idx]
@@ -41,6 +63,32 @@ open(out, 'w', encoding='utf-8').write(body)
 print(f"extracted block {idx} of {page} ({len(body.splitlines())} lines)")
 PY
 }
+
+# Self-test the extractor against a synthetic page whose FIRST fence is
+# rendered inside a blockquote — the exact shape that used to shift parity.
+extractor_selftest() {
+  local probe="${WORK}/probe_quote_fence.md"
+  {
+    printf '# probe\n\n'
+    printf '> Example (rendered prose — must be ignored):\n'
+    printf '> ```bash\n'
+    printf '> echo this-is-a-quote\n'
+    printf '> ```\n\n'
+    printf 'Real block:\n\n'
+    printf '```bash\n'
+    printf 'echo signature-marker-one\n'
+    printf '```\n'
+  } >"${probe}"
+  if extract_block "${probe}" "${WORK}/probe_out.sh" 0 "signature-marker-one" >/dev/null 2>&1 \
+    && grep -q 'signature-marker-one' "${WORK}/probe_out.sh" \
+    && ! grep -q 'this-is-a-quote' "${WORK}/probe_out.sh"; then
+    printf 'EXTRACTOR-SELFTEST-OK  (blockquote fence ignored, indices stable)\n'
+  else
+    printf 'EXTRACTOR-SELFTEST-FAIL: blockquote fence shifted block indices\n'
+    FAILS=$((FAILS+1))
+  fi
+}
+extractor_selftest
 
 ansi_page="${AB_ROOT_DIR}/docs/api/modules/ansi.md"
 assert_page="${AB_ROOT_DIR}/docs/api/modules/assert.md"

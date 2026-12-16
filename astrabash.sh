@@ -2,7 +2,7 @@
 # =============================================================================
 # AstraBash — Production Shell Runtime Framework
 # =============================================================================
-# Version:  2.3.21
+# Version:  2.3.22
 # Website:  https://github.com/astrabash/astrabash
 #
 # USAGE:

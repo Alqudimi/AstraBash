@@ -99,6 +99,30 @@ ab::mutex::acquire "timeout_lock" 1 2>/dev/null || rc=$?
 assert_eq "acquire: timeout returns non-zero" "1" "${rc}"
 ab::mutex::release "timeout_lock"
 
+# Test: stderr message prefix is the full "[mutex]" tag (2.3.22 regression).
+# Both user-facing messages (timeout on acquire, refused release) shipped
+# with a truncated "utex]" prefix from the initial commit until 2.3.22;
+# every other module prints "[name] ...", so the exact bytes matter here.
+# Scenarios are the documented refusal path: a subshell acquires and exits
+# without releasing, then the parent's release is refused (no registry
+# token); and a contested acquire that hits the timeout.
+ab::mutex::acquire "prefix_lock" 5
+( ab::mutex::acquire "prefix_orphan" 5 ) >/dev/null 2>&1
+release_err="$(ab::mutex::release "prefix_orphan" 2>&1 >/dev/null || true)"
+timeout_err="$(ab::mutex::acquire "prefix_lock" 1 2>&1 >/dev/null || true)"
+ab::mutex::release "prefix_lock"
+check_prefix() {  # check_prefix <description> <captured-stderr>
+  if [[ "${2}" == "[mutex]"* ]]; then
+    printf '  PASS  %s\n' "${1}"
+    ((_PASS++)) || true
+  else
+    printf '  FAIL  %s (got: %q)\n' "${1}" "${2}"
+    ((_FAIL++)) || true
+  fi
+}
+check_prefix "stderr prefix: release refusal starts with [mutex]" "${release_err}"
+check_prefix "stderr prefix: acquire timeout starts with [mutex]" "${timeout_err}"
+
 # Test: list output (at least doesn't crash)
 ab::mutex::acquire "list_lock" 5
 list_out="$(ab::mutex::list)"

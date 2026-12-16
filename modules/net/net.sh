@@ -13,10 +13,13 @@ readonly _AB_MOD_NET_LOADED=1
 ab::net::my_ip() {
   # Get primary local IP
   local ip
+  # "|| printf ''" (2.3.22 set -e hardening): the tool may be present but the
+  # pipeline can still fail (no default route, restricted /proc/net) — the
+  # contract is the "unknown" fallback below, never an abort of the caller.
   if command -v ip &>/dev/null; then
-    ip="$(ip route get 8.8.8.8 2>/dev/null | awk '/src/ {print $7; exit}')"
+    ip="$(ip route get 8.8.8.8 2>/dev/null | awk '/src/ {print $7; exit}' || printf '')"
   elif command -v ifconfig &>/dev/null; then
-    ip="$(ifconfig 2>/dev/null | awk '/inet / && !/127.0.0.1/ {print $2; exit}' | head -1)"
+    ip="$(ifconfig 2>/dev/null | awk '/inet / && !/127.0.0.1/ {print $2; exit}' | head -1 || printf '')"
   fi
   printf '%s' "${ip:-unknown}"
 }
@@ -27,7 +30,10 @@ ab::net::public_ip() {
   local url
   for url in "${backends[@]}"; do
     local ip
-    ip="$(ab::cap::http_get "${url}" 2>/dev/null | tr -d '[:space:]')"
+    # "|| printf ''" (2.3.22 set -e hardening): a failed backend request
+    # (offline, timeout) must try the NEXT service in the list, not kill the
+    # caller via the failed assignment (pipefail propagates http_get's rc).
+    ip="$(ab::cap::http_get "${url}" 2>/dev/null | tr -d '[:space:]' || printf '')"
     if ab::net::is_ipv4 "${ip}" || ab::net::is_ipv6 "${ip}"; then
       printf '%s' "${ip}"
       return 0
@@ -115,8 +121,27 @@ ab::net::ping() {
 
 ab::net::port_open() {
   local host="$1" port="$2" timeout="${3:-3}"
-  local backend
-  backend="$(ab::capability::get "port_check" 2>/dev/null)"
+
+  # Argument gates (2.3.22): port and timeout reach both command arguments
+  # and (previously) the python3 source template, so a non-integer port
+  # either died as "bad substitution" under set -e or, worse, let its text
+  # become code. Both are now strict integers; a violation is a clean rc=1
+  # WARN, never a crash and never injected source.
+  if [[ ! "${port}" =~ ^[0-9]+$ ]]; then
+    printf '[net] WARN: port must be an integer, got: %s\n' "${port}" >&2
+    return 1
+  fi
+  if [[ ! "${timeout}" =~ ^[0-9]+$ ]]; then
+    printf '[net] WARN: timeout must be an integer, got: %s\n' "${timeout}" >&2
+    return 1
+  fi
+
+  # set -e hardening: capability::get returns 1 when no backend is
+  # registered (e.g. a minimal environment) — that must fall through to the
+  # generic /dev/tcp case below, not abort the caller.
+  local backend=""
+  backend="$(ab::capability::get "port_check" 2>/dev/null || printf '')"
+
   case "${backend}" in
     nc | ncat)
       nc -z -w "${timeout}" "${host}" "${port}" &>/dev/null
@@ -125,12 +150,29 @@ ab::net::port_open() {
       nmap -p "${port}" --open -T4 "${host}" 2>/dev/null | grep -q "open"
       ;;
     python3)
-      python3 -c "
-import socket, sys
+      # INJECTION FIX (2.3.22, canary-reproduced): the host was previously
+      # interpolated INTO the Python source ("...connect_ex(('${host}',
+      # ${port}))..."), so a host like `127.0.0.1', __import__('os').system(
+      # 'cmd'), 'x` executed arbitrary code (scripts/canary_net_inject.sh
+      # confirmed a canary file creation on the pre-fix tree). Now the
+      # source is a FIXED string and all inputs flow through the
+      # environment — data can never become code again, for any host string
+      # (IPv6 zones, hostnames, adversarial text alike).
+      AB_NET_PROBE_HOST="${host}" \
+      AB_NET_PROBE_PORT="${port}" \
+      AB_NET_PROBE_TIMEOUT="${timeout}" \
+      python3 -c '
+import os, socket, sys
+host = os.environ.get("AB_NET_PROBE_HOST", "")
+try:
+    port = int(os.environ.get("AB_NET_PROBE_PORT", ""))
+    timeout = float(os.environ.get("AB_NET_PROBE_TIMEOUT", "3"))
+except ValueError:
+    sys.exit(2)
 s = socket.socket()
-s.settimeout(${timeout})
-sys.exit(0 if s.connect_ex(('${host}', ${port})) == 0 else 1)
-" 2>/dev/null
+s.settimeout(timeout)
+sys.exit(0 if s.connect_ex((host, port)) == 0 else 1)
+' 2>/dev/null
       ;;
     *)
       (echo >/dev/tcp/"${host}"/"${port}") 2>/dev/null

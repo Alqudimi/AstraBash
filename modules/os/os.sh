@@ -37,7 +37,9 @@ ab::os::name() {
   elif command -v sw_vers &>/dev/null; then
     name="macOS"
   elif [[ -f /etc/redhat-release ]]; then
-    name="$(cat /etc/redhat-release)"
+    # "|| printf ''" (2.3.22 set -e hardening): TOCTOU-safe read — a vanished
+    # release file must degrade to the uname fallback path, not abort.
+    name="$(cat /etc/redhat-release 2>/dev/null || printf '')"
   else
     name="$(uname -s)"
   fi
