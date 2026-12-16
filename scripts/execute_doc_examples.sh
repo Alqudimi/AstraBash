@@ -102,6 +102,17 @@ extract_block "$assert_page" "${WORK}/assert_quick.sh"  1 "deliberate fail"     
 extract_block "$assert_page" "${WORK}/assert_real.sh"  14 "myapp CLI"                && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/assert_real.sh"   && run_block "assert.md" "real-script example"  "${WORK}/assert_real.sh"    || FAILS=$((FAILS+1))
 extract_block "$assert_page" "${WORK}/assert_ci.sh"    15 "ci_tests.sh"              && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/assert_ci.sh"     && run_block "assert.md" "strict CI mode"       "${WORK}/assert_ci.sh"      || FAILS=$((FAILS+1))
 
+bench_page="${AB_ROOT_DIR}/docs/api/modules/bench.md"
+cli_page="${AB_ROOT_DIR}/docs/api/modules/cli.md"
+
+extract_block "$bench_page"  "${WORK}/bench_quick.sh"   1 "old-impl"                 && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/bench_quick.sh"    && run_block "bench.md"  "quick start"          "${WORK}/bench_quick.sh"    || FAILS=$((FAILS+1))
+extract_block "$bench_page"  "${WORK}/bench_gate.sh"   10 "bench_gate.sh"            && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/bench_gate.sh"     && run_block "bench.md"  "regression gate"      "${WORK}/bench_gate.sh"     || FAILS=$((FAILS+1))
+extract_block "$bench_page"  "${WORK}/bench_cmp.sh"    11 "count_case"               && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/bench_cmp.sh"      && run_block "bench.md"  "compare two impls"    "${WORK}/bench_cmp.sh"      || FAILS=$((FAILS+1))
+
+extract_block "$cli_page"    "${WORK}/cli_quick.sh"     1 "Greets people"            && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/cli_quick.sh"      && run_block "cli.md"    "quick start"          "${WORK}/cli_quick.sh"      || FAILS=$((FAILS+1))
+extract_block "$cli_page"    "${WORK}/cli_deploy.sh"   11 "deploy.sh"                && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/cli_deploy.sh"     && run_block "cli.md"    "multi-command tool"   "${WORK}/cli_deploy.sh"     || FAILS=$((FAILS+1))
+extract_block "$cli_page"    "${WORK}/cli_test.sh"     12 "test_deploy_cli.sh"       && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/cli_test.sh"       && run_block "cli.md"    "CLI contract test"    "${WORK}/cli_test.sh"       || FAILS=$((FAILS+1))
+
 echo
 if [[ "${FAILS}" -eq 0 ]]; then
   printf 'ALL EXAMPLES EXECUTED SUCCESSFULLY\n'

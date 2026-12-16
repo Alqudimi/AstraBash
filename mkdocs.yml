@@ -210,6 +210,8 @@ nav:
       - log بالعربية: api/modules/log.ar.md
       - ansi بالعربية: api/modules/ansi.ar.md
       - assert بالعربية: api/modules/assert.ar.md
+      - bench بالعربية: api/modules/bench.ar.md
+      - cli بالعربية: api/modules/cli.ar.md
   - Architecture:
     - Overview: architecture/overview.md
     - Boot Sequence: runtime/boot-sequence.md
