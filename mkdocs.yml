@@ -212,6 +212,8 @@ nav:
       - assert بالعربية: api/modules/assert.ar.md
       - bench بالعربية: api/modules/bench.ar.md
       - cli بالعربية: api/modules/cli.ar.md
+      - crypto بالعربية: api/modules/crypto.ar.md
+      - clipboard بالعربية: api/modules/clipboard.ar.md
   - Architecture:
     - Overview: architecture/overview.md
     - Boot Sequence: runtime/boot-sequence.md

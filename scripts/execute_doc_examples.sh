@@ -113,6 +113,15 @@ extract_block "$cli_page"    "${WORK}/cli_quick.sh"     1 "Greets people"       
 extract_block "$cli_page"    "${WORK}/cli_deploy.sh"   11 "deploy.sh"                && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/cli_deploy.sh"     && run_block "cli.md"    "multi-command tool"   "${WORK}/cli_deploy.sh"     || FAILS=$((FAILS+1))
 extract_block "$cli_page"    "${WORK}/cli_test.sh"     12 "test_deploy_cli.sh"       && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/cli_test.sh"       && run_block "cli.md"    "CLI contract test"    "${WORK}/cli_test.sh"       || FAILS=$((FAILS+1))
 
+crypto_page="${AB_ROOT_DIR}/docs/api/modules/crypto.md"
+clip_page="${AB_ROOT_DIR}/docs/api/modules/clipboard.md"
+
+# Full-script examples from the 2026-12-18 crypto/clipboard rebuild.
+extract_block "$crypto_page" "${WORK}/crypto_integrity.sh" 30 "integrity"            && sed -i "s#source astrabash.sh#source ${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/crypto_integrity.sh" && run_block "crypto.md"  "file integrity monitor" "${WORK}/crypto_integrity.sh" || FAILS=$((FAILS+1))
+extract_block "$crypto_page" "${WORK}/crypto_signed.sh"    31 "signature block OK"   && run_block "crypto.md"  "signed request (offline sanity)" "${WORK}/crypto_signed.sh" || FAILS=$((FAILS+1))
+extract_block "$crypto_page" "${WORK}/crypto_secret.sh"    32 "round-trip OK"        && sed -i "s#source astrabash.sh#source ${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/crypto_secret.sh"    && run_block "crypto.md"  "encrypted secret at rest" "${WORK}/crypto_secret.sh" || FAILS=$((FAILS+1))
+extract_block "$clip_page"   "${WORK}/clip_fallback.sh"    11 "Clipboard round-trip" && sed -i "s#source astrabash.sh#source ${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/clip_fallback.sh"    && run_block "clipboard.md" "copy with fallback path" "${WORK}/clip_fallback.sh"  || FAILS=$((FAILS+1))
+
 echo
 if [[ "${FAILS}" -eq 0 ]]; then
   printf 'ALL EXAMPLES EXECUTED SUCCESSFULLY\n'
