@@ -233,6 +233,133 @@ _t_false "crypto.sh: no embedded python literals for key/msg" \
   grep -q "key = b'" "${AB_ROOT_DIR}/modules/crypto/crypto.sh"
 
 # ---------------------------------------------------------------------------
+_t_hdr "AES encrypt/decrypt (2.3.24: base64 -d -A restores OpenSSL 3.x round-trip)"
+
+if command -v openssl &>/dev/null; then
+  _AES_CT="$(ab::crypto::encrypt_aes "top secret data" 'p@ss"word' 2>/dev/null)"
+  _t_true "encrypt_aes: non-empty ciphertext" _is_nonempty "${_AES_CT}"
+  _AES_PT="$(ab::crypto::decrypt_aes "${_AES_CT}" 'p@ss"word' 2>/dev/null)"
+  _t_eq "decrypt_aes: round-trip with quote in passphrase" "top secret data" "${_AES_PT}"
+  _AES_PT2=""
+  _AES_PT2="$(ab::crypto::decrypt_aes "${_AES_CT}" "wrong-pass" 2>/dev/null || true)"
+  _t_false "decrypt_aes: wrong passphrase does not yield plaintext" \
+    test "${_AES_PT2}" = "top secret data"
+else
+  _t_skip "encrypt_aes/decrypt_aes: no openssl"
+fi
+
+# ---------------------------------------------------------------------------
+_t_hdr "pbkdf2 (2.3.24: env-passed args + iters gate)"
+
+_starts_sha256fmt() { [[ "${1}" == "sha256:"* ]]; }
+
+if command -v python3 &>/dev/null; then
+  _PBK="$(ab::crypto::pbkdf2 'password' 'salt' 1000 2>/dev/null)"
+  _PBK_REF="$(python3 -c "import hashlib, binascii; print(binascii.hexlify(hashlib.pbkdf2_hmac('sha256', b'password', b'salt', 1000)).decode())")"
+  _t_eq "pbkdf2: known-answer matches pure python3 reference" "${_PBK_REF}" "${_PBK}"
+
+  _PBKQ="$(ab::crypto::pbkdf2 "pa's's" "sa'lt" 100 2>/dev/null)"
+  _PBKQ_REF="$(python3 -c "import hashlib, binascii; print(binascii.hexlify(hashlib.pbkdf2_hmac('sha256', b\"pa's's\", b\"sa'lt\", 100)).decode())")"
+  _t_eq "pbkdf2: quote-bearing password/salt give the correct digest" "${_PBKQ_REF}" "${_PBKQ}"
+
+  _PBK_ITERS_BAD_RC=0
+  ab::crypto::pbkdf2 'pw' 'salt' "not-a-number" >/dev/null 2>&1 && _PBK_ITERS_BAD_RC=0 || _PBK_ITERS_BAD_RC=$?
+  _t_eq "pbkdf2: non-integer iterations rejected rc=1" "1" "${_PBK_ITERS_BAD_RC}"
+
+  # Injection regression: hostile password must NOT execute attacker code.
+  _PCANARY_DIR="$(mktemp -d /tmp/ab_pbkdf2_canary.XXXXXX)"
+  _PCHILD="$(mktemp /tmp/ab_pbkdf2_child.XXXXXX)"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -euo pipefail\n'
+    printf 'cd %q\n' "${AB_ROOT_DIR}"
+    printf 'source ./astrabash.sh >/dev/null 2>&1\n'
+    printf 'ab::import crypto >/dev/null 2>&1\n'
+    printf 'PW=%q\n' "x'; import os; os.system('touch ${_PCANARY_DIR}/canary'); a='"
+    printf 'ab::crypto::pbkdf2 "${PW}" "salt" 10 >/dev/null 2>&1 || true\n'
+  } >"${_PCHILD}"
+  bash "${_PCHILD}" >/dev/null 2>&1 || true
+  rm -f "${_PCHILD}"
+  if [[ -e "${_PCANARY_DIR}/canary" ]]; then
+    _t_fail "pbkdf2: injection regression" "no canary file" "python executed attacker code"
+  else
+    _t_ok "pbkdf2: injection regression (no code execution)"
+  fi
+  rm -rf "${_PCANARY_DIR}"
+
+  # iters must be a positive integer — a python-source payload via iters is
+  # rejected by the gate before any interpreter runs.
+  _ICANARY_DIR="$(mktemp -d /tmp/ab_pbkdf2_iters.XXXXXX)"
+  _ICHILD="$(mktemp /tmp/ab_pbkdf2_iters_child.XXXXXX)"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -euo pipefail\n'
+    printf 'cd %q\n' "${AB_ROOT_DIR}"
+    printf 'source ./astrabash.sh >/dev/null 2>&1\n'
+    printf 'ab::import crypto >/dev/null 2>&1\n'
+    printf 'ITERS=%q\n' "1) or __import__('os').system('touch ${_ICANARY_DIR}/canary')"
+    printf 'ab::crypto::pbkdf2 "pw" "salt" "${ITERS}" >/dev/null 2>&1 || true\n'
+  } >"${_ICHILD}"
+  bash "${_ICHILD}" >/dev/null 2>&1 || true
+  rm -f "${_ICHILD}"
+  if [[ -e "${_ICANARY_DIR}/canary" ]]; then
+    _t_fail "pbkdf2: iters gate regression" "no canary file" "iters payload executed"
+  else
+    _t_ok "pbkdf2: iters gate (non-integer rejected, no execution)"
+  fi
+  rm -rf "${_ICANARY_DIR}"
+else
+  _t_skip "pbkdf2: no python3"
+fi
+
+# ---------------------------------------------------------------------------
+_t_hdr "bcrypt hash/verify (2.3.24: env-passed args; fallback contract)"
+
+if command -v python3 &>/dev/null; then
+  _BH="$(ab::crypto::bcrypt_hash "test123" 2>/dev/null)"
+  _t_true "bcrypt_hash: non-empty hash" _is_nonempty "${_BH}"
+  if python3 -c "import bcrypt" 2>/dev/null; then
+    _t_true "bcrypt_hash: bcrypt-format hash" _starts_sha256fmt "${_BH}"
+    ab::crypto::bcrypt_verify "test123" "${_BH}" >/dev/null 2>&1 && _BV_RC=0 || _BV_RC=$?
+    _t_eq "bcrypt_verify: correct password rc=0 (bcrypt lib)" "0" "${_BV_RC}"
+  else
+    _t_true "bcrypt_hash: fallback format sha256:<salt><hash>" _starts_sha256fmt "${_BH}"
+    ab::crypto::bcrypt_verify "test123" "${_BH}" >/dev/null 2>&1 && _BV_RC=0 || _BV_RC=$?
+    _t_eq "bcrypt_verify: fallback verify rc=1 without bcrypt lib (documented contract)" "1" "${_BV_RC}"
+  fi
+
+  # Injection regression: hostile password must NOT execute attacker code in
+  # either bcrypt_hash or bcrypt_verify.
+  _BCANARY_DIR="$(mktemp -d /tmp/ab_bcrypt_canary.XXXXXX)"
+  _BCHILD="$(mktemp /tmp/ab_bcrypt_child.XXXXXX)"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -euo pipefail\n'
+    printf 'cd %q\n' "${AB_ROOT_DIR}"
+    printf 'source ./astrabash.sh >/dev/null 2>&1\n'
+    printf 'ab::import crypto >/dev/null 2>&1\n'
+    printf 'PW=%q\n' "x'; import os; os.system('touch ${_BCANARY_DIR}/canary'); a='"
+    printf 'ab::crypto::bcrypt_hash "${PW}" >/dev/null 2>&1 || true\n'
+    printf 'ab::crypto::bcrypt_verify "${PW}" "h" >/dev/null 2>&1 || true\n'
+  } >"${_BCHILD}"
+  bash "${_BCHILD}" >/dev/null 2>&1 || true
+  rm -f "${_BCHILD}"
+  if [[ -e "${_BCANARY_DIR}/canary" ]]; then
+    _t_fail "bcrypt: injection regression" "no canary file" "python executed attacker code"
+  else
+    _t_ok "bcrypt: injection regression hash+verify (no code execution)"
+  fi
+  rm -rf "${_BCANARY_DIR}"
+else
+  _t_skip "bcrypt: no python3"
+fi
+
+# Source-level regression: no interpolated bytes literals remain anywhere in
+# the module (pbkdf2/bcrypt sources are env-based now).
+_t_false "crypto.sh: no interpolated b' literals in python sources" \
+  grep -q "b'\${" "${AB_ROOT_DIR}/modules/crypto/crypto.sh"
+
+# ---------------------------------------------------------------------------
 printf '\n\033[1;36m── Results ──\033[0m\n'
 printf '  \033[0;32mPassed:  %d\033[0m\n' "${TESTS_PASSED}"
 printf '  \033[0;31mFailed:  %d\033[0m\n' "${TESTS_FAILED}"

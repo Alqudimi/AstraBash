@@ -6,6 +6,62 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.24] — 2026-12-18
+
+### Security
+- **`ab::crypto::pbkdf2` — the python3 source interpolated PASSWORD, SALT and
+  ITERATIONS directly into `python3 -c` text, so any value containing a single
+  quote executed arbitrary python code.** A password like
+  `x'; import os; os.system('touch /tmp/canary'); '` broke out of the bytes
+  literal and created the canary (canary-proven 2026-12-18, same class as the
+  `hmac_sha256` fix in 2.3.23). All three values now travel through the
+  `AB_CRYPTO_PBKDF2_PASSWORD` / `AB_CRYPTO_PBKDF2_SALT` /
+  `AB_CRYPTO_PBKDF2_ITERS` environment variables and the python source is a
+  fixed string; ITERATIONS is additionally gated to a positive integer
+  (`ERR_INVALID_ARGS` on anything else) so it can never become python source
+  even through the env path. Digest parity verified: quote-bearing
+  password/salt pairs now produce the mathematically correct PBKDF2-SHA256
+  digest (previously a python SyntaxError and empty output).
+- **`ab::crypto::bcrypt_hash` / `ab::crypto::bcrypt_verify` — same
+  interpreter-source interpolation for PASSWORD and HASH.** Without the
+  python `bcrypt` lib the injected expression in `bcrypt_verify` was dead
+  code (it sat after `import bcrypt` inside the `try`); with the lib
+  installed it evaluated. Both values now travel through
+  `AB_CRYPTO_BCRYPT_PASSWORD` / `AB_CRYPTO_BCRYPT_HASH` and the python
+  source is a fixed string. Canary regression covers both functions.
+
+### Fixed
+- **`ab::crypto::decrypt_aes` silently produced empty output on OpenSSL 3.x.**
+  `encrypt_aes` emits a single newline-less base64 line and OpenSSL 3.x
+  `openssl base64 -d` (without `-A`) returns empty output when stdin lacks a
+  trailing newline — so the documented round-trip never worked on current
+  OpenSSL (verified on 3.5.9: decrypt returned the empty string). The decoder
+  now uses `openssl base64 -d -A`, and the encrypt/decrypt round-trip with a
+  quote-bearing passphrase passes in `tests/modules/test_crypto.sh`.
+
+### Documentation
+- **`docs/api/modules/crypto.md` rebuilt on the real API** — the 8 ghost
+  functions documented previously (`sha256_file`, `base64url_encode`,
+  `checksum_file`, `verify_file`, `checksum_dir`, `random_alphanumeric`,
+  `random_int`, `constant_time_eq`) do not exist and are replaced by the real
+  contracts (`hash_file`, `verify_hash`, `random_string`, executed recipes for
+  URL-safe base64, directory checksums, constant-time comparison and random
+  integers) plus the 6 real functions the page never mentioned
+  (`encrypt_aes`, `decrypt_aes`, `jwt_decode`, `bcrypt_hash`, `bcrypt_verify`,
+  `pbkdf2`). Every example executed before publishing; the previously
+  invented sha256 example digest is corrected to the real value. Full Arabic
+  twin `crypto.ar.md` added.
+- **`docs/api/modules/clipboard.md` rebuilt on the real API** — the ghost
+  `copy_stdin` is replaced by the real stdin contract of `ab::clipboard::copy`
+  (no argument → reads stdin, trailing newlines stripped by command
+  substitution) and the nonexistent `paste_file` is removed. Backend table,
+  byte-exact semantics (no trailing newline), error contracts and executed
+  fake-backend examples included. Full Arabic twin `clipboard.ar.md` added.
+- Verifier `scripts/verify_crypto_clipboard_docs.sh` (assertions on the real
+  API) added; `docs/api/accuracy-audit.md` updated.
+
+---
+
 ## [2.3.23] — 2026-12-17
 
 ### Security

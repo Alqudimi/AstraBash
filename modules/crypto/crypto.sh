@@ -189,8 +189,13 @@ ab::crypto::decrypt_aes() {
     ab::error::throw "${AB_ERR_CMD_NOT_FOUND}" "openssl"
     return 1
   }
+  # `-A` on base64 -d (2.3.24): encrypt_aes emits a single newline-less base64
+  # line, and on OpenSSL 3.x `openssl base64 -d` WITHOUT `-A` returns empty
+  # output when stdin lacks a trailing newline — so decryption silently
+  # produced nothing (verified 2026-12-18, OpenSSL 3.5.9). `-A` decodes the
+  # single line regardless and restores the round-trip.
   printf '%s' "${ciphertext}" |
-    openssl base64 -d |
+    openssl base64 -d -A |
     openssl enc -d -aes-256-cbc -pbkdf2 -pass "pass:${passphrase}" 2>/dev/null
 }
 
@@ -230,9 +235,26 @@ ab::crypto::pbkdf2() {
     ab::error::throw "${AB_ERR_CMD_NOT_FOUND}" "python3"
     return 1
   }
+  # INJECTION-SAFE (2.3.24): password/salt/iters travel through the
+  # environment, never inside the python source text. Before 2.3.24 all three
+  # were interpolated between python quotes — a value containing a quote broke
+  # out of the literal and executed arbitrary python (canary-proven
+  # 2026-12-18, same class as the hmac_sha256 fix in 2.3.23). iters is
+  # additionally gated to a positive integer so it can never become python
+  # source even through the env path.
+  [[ "${iters}" =~ ^[1-9][0-9]*$ ]] || {
+    ab::error::throw "${AB_ERR_INVALID_ARGS}" "pbkdf2: iterations must be a positive integer"
+    return 1
+  }
+  AB_CRYPTO_PBKDF2_PASSWORD="${password}" \
+  AB_CRYPTO_PBKDF2_SALT="${salt}" \
+  AB_CRYPTO_PBKDF2_ITERS="${iters}" \
   python3 -c "
-import hashlib, binascii
-dk = hashlib.pbkdf2_hmac('sha256', b'${password}', b'${salt}', ${iters})
+import hashlib, binascii, os
+password = os.environ.get('AB_CRYPTO_PBKDF2_PASSWORD', '').encode('utf-8')
+salt = os.environ.get('AB_CRYPTO_PBKDF2_SALT', '').encode('utf-8')
+iters = int(os.environ.get('AB_CRYPTO_PBKDF2_ITERS', '100000'))
+dk = hashlib.pbkdf2_hmac('sha256', password, salt, iters)
 print(binascii.hexlify(dk).decode())
 "
 }
@@ -243,14 +265,19 @@ ab::crypto::bcrypt_hash() {
     ab::error::throw "${AB_ERR_CMD_NOT_FOUND}" "python3"
     return 1
   }
-  python3 -c "
+  # INJECTION-SAFE (2.3.24): password travels through the environment, never
+  # inside the python source text (canary-proven quote escape before the fix,
+  # same class as hmac_sha256 2.3.23 / pbkdf2 2.3.24).
+  AB_CRYPTO_BCRYPT_PASSWORD="${password}" python3 -c "
+import os
+password = os.environ.get('AB_CRYPTO_BCRYPT_PASSWORD', '').encode('utf-8')
 try:
     import bcrypt
-    print(bcrypt.hashpw(b'${password}', bcrypt.gensalt()).decode())
+    print(bcrypt.hashpw(password, bcrypt.gensalt()).decode())
 except ImportError:
-    import hashlib, os, base64
+    import hashlib, base64
     salt = base64.b64encode(os.urandom(16)).decode()
-    print('sha256:\$' + salt + '\$' + hashlib.sha256(b'${password}' + base64.b64decode(salt)).hexdigest())
+    print('sha256:\$' + salt + '\$' + hashlib.sha256(password + base64.b64decode(salt)).hexdigest())
 " 2>/dev/null
 }
 
@@ -260,11 +287,17 @@ ab::crypto::bcrypt_verify() {
     ab::error::throw "${AB_ERR_CMD_NOT_FOUND}" "python3"
     return 1
   }
-  python3 -c "
-import sys
+  # INJECTION-SAFE (2.3.24): password/hash travel through the environment.
+  # (The old interpolation sat after `import bcrypt` inside try, so without
+  # the lib the injected expression was dead code — with the lib installed
+  # it evaluated. Both paths are env-based now.)
+  AB_CRYPTO_BCRYPT_PASSWORD="${password}" AB_CRYPTO_BCRYPT_HASH="${hash}" python3 -c "
+import sys, os
+password = os.environ.get('AB_CRYPTO_BCRYPT_PASSWORD', '').encode('utf-8')
 try:
     import bcrypt
-    sys.exit(0 if bcrypt.checkpw(b'${password}', b'${hash}') else 1)
+    hash = os.environ.get('AB_CRYPTO_BCRYPT_HASH', '').encode('utf-8')
+    sys.exit(0 if bcrypt.checkpw(password, hash) else 1)
 except ImportError:
     sys.exit(1)
 " 2>/dev/null
