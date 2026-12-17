@@ -153,6 +153,7 @@ nav:
     - Data:
       - arr: api/modules/arr.md
       - math: api/modules/math.md
+      - units: api/modules/units.md
       - json: api/modules/json.md
       - crypto: api/modules/crypto.md
       - uuid: api/modules/uuid.md

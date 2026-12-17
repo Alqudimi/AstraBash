@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # AstraBash Module Index
-# Generator: ab v2.3.24 (ab build)
+# Generator: ab v2.3.25 (ab build)
 
 # Modules registered in this index:
 # - ansi                  modules/ansi
@@ -46,6 +46,7 @@
 # - template              modules/template
 # - time                  modules/time
 # - ui                    modules/ui
+# - units                 modules/units
 # - url                   modules/url
 # - validate              modules/validate
 # - watch                 modules/watch

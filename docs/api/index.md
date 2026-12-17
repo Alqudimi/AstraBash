@@ -49,6 +49,7 @@ Complete reference for all AstraBash public APIs. All functions follow the `ab::
 | `task` | [Async task engine](#task) |
 | `template` | [Template rendering](#template) |
 | `time` | [Time and date](#time) |
+| `units` | [Unit conversions](#units) |
 
 ---
 
@@ -883,3 +884,62 @@ Exit 0 if a clipboard backend is available.
 ### `ab::clipboard::backend`
 
 Print the active backend name.
+
+---
+
+## units
+
+Human-friendly unit conversions — bytes, durations, temperatures. Pure shell, integer math, no external tools. Full reference: [units.md](modules/units.md).
+
+```bash
+ab::import units
+```
+
+### `ab::units::to_human BYTES [FORMAT]`
+
+Format a byte count as a compact human string (`iec` 1024-based by default, `si` 1000-based).
+
+```bash
+ab::units::to_human 1536        # → 1.5 KiB
+ab::units::to_human 1500 si     # → 1.5 KB
+```
+
+### `ab::units::parse_human STRING`
+
+Parse a human byte size back to whole bytes.
+
+```bash
+ab::units::parse_human "1.5 KiB"   # → 1536
+```
+
+### `ab::units::convert_bytes VALUE FROM TO`
+
+Convert between any two byte units (SI and IEC mixed).
+
+```bash
+ab::units::convert_bytes 1 GiB MB   # → 1073.742
+```
+
+### `ab::units::to_duration SECONDS`
+
+Render seconds as a compact duration, zero components omitted.
+
+```bash
+ab::units::to_duration 3661   # → 1h 1m 1s
+```
+
+### `ab::units::parse_duration STRING`
+
+Parse a duration back to total seconds (compact or spaced forms).
+
+```bash
+ab::units::parse_duration "1h 1m 1s"   # → 3661
+```
+
+### `ab::units::temp_convert VALUE FROM TO`
+
+Convert temperatures between C, F and K (case-insensitive, negative and decimal values allowed).
+
+```bash
+ab::units::temp_convert 37 C F   # → 98.6
+```

@@ -1,5 +1,5 @@
 # AstraBash Autoload Map
-# Generator: ab v2.3.24 (ab generate)
+# Generator: ab v2.3.25 (ab generate)
 # Format: FUNCTION_NAME|MODULE_ID
 #
 # ── ansi
@@ -979,6 +979,13 @@ ab::ui::cursor_show|ui
 ab::ui::supports_color|ui
 ab::ui::terminal_width|ui
 ab::ui::terminal_height|ui
+# ── units
+ab::units::to_human|units
+ab::units::parse_human|units
+ab::units::convert_bytes|units
+ab::units::to_duration|units
+ab::units::parse_duration|units
+ab::units::temp_convert|units
 # ── url
 ab::url::encode|url
 ab::url::decode|url
@@ -1043,4 +1050,4 @@ ab::watch::on_modify|watch
 ab::watch::poll|watch
 ab::watch::list|watch
 ab::watch::debounce|watch
-# Total modules: 46 | Total functions: 995
+# Total modules: 47 | Total functions: 1001

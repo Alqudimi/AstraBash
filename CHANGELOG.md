@@ -6,6 +6,53 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.25] — 2026-12-18
+
+### Added
+- **New module `units` — human-friendly unit conversions in pure shell.** Six
+  functions, zero external tools (no awk/bc/python — bash 64-bit integer
+  arithmetic on internally scaled milli-units, results rounded half away from
+  zero and trailing-zero trimmed):
+  `ab::units::to_human BYTES [iec|si]` (auto-picking KiB/MiB/GiB/TiB or
+  KB/MB/GB/TB, 2-decimal display),
+  `ab::units::parse_human STRING` (inverse parse, fractional results rounded
+  to the nearest byte),
+  `ab::units::convert_bytes VALUE FROM TO` (SI/IEC mixed, up to 3 decimals),
+  `ab::units::to_duration SECONDS` / `ab::units::parse_duration STRING`
+  (exact round-trips, compact `1h1m1s` and spaced `1h 1m 1s` forms),
+  `ab::units::temp_convert VALUE FROM TO` (C/F/K, negative and decimal
+  values, 3-decimal milli-degree precision).
+  Robustness contract: every numeric argument is validated before any
+  arithmetic — bad input gets `[units] WARN` on stderr + rc=1, never a silent
+  `0` and never a `set -e` abort; user input is forced decimal via `10#` so
+  `010` is ten, not octal eight; magnitudes are range-checked as STRINGS
+  before arithmetic because bash `(( ))` silently wraps values beyond
+  2^63-1 into plausible-looking garbage (both failure modes canary-reproduced
+  and gated). Ships with `tests/modules/test_units.sh` (147 assertions —
+  every function, rounding edges, gates, overflow-wrap rejection, octal
+  safety, `set -e` survival), `docs/api/modules/units.md` with every
+  documented output mechanically re-executed by
+  `scripts/verify_units_doc.sh` (61 checks, including two complete
+  copy-paste-run example scripts), and entries in `docs/api/index.md` and
+  the mkdocs nav. Module count: 46 → 47.
+
+### Fixed
+- **`tests/bench_advanced.sh` was OOM-killed (exit 137) on limited-memory
+  machines — root cause found and fixed.** The `arr::map` bench called
+  `ab::arr::map _bench_arr _double` with NO result array; map's documented
+  contract is to write back IN PLACE when the result name is omitted, so
+  every iteration doubled every element — 200 iterations meant 2^200-character
+  strings (canary-reproduced 2026-12-18: RSS exploded past 4 GiB mid-run and
+  the kernel killed the process). The mutating benches (`arr::map`,
+  `arr::filter`) now target dedicated result arrays so the source array stays
+  constant and every iteration measures the same workload, and the script
+  sets a 1 GiB `ulimit -v` guard (verified green against the boot probes and
+  the openssl/python3 crypto backends before wiring) so any future regression
+  dies as a loud allocation error instead of a silent kernel OOM kill.
+  `bench_advanced.sh` now runs to completion (exit 0) on 4 GiB hosts.
+
+---
+
 ## [2.3.24] — 2026-12-18
 
 ### Security
