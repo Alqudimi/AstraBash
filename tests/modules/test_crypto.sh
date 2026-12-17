@@ -252,6 +252,7 @@ fi
 _t_hdr "pbkdf2 (2.3.24: env-passed args + iters gate)"
 
 _starts_sha256fmt() { [[ "${1}" == "sha256:"* ]]; }
+_starts_bcryptfmt() { [[ "${1}" == '$2'* ]]; }
 
 if command -v python3 &>/dev/null; then
   _PBK="$(ab::crypto::pbkdf2 'password' 'salt' 1000 2>/dev/null)"
@@ -319,7 +320,7 @@ if command -v python3 &>/dev/null; then
   _BH="$(ab::crypto::bcrypt_hash "test123" 2>/dev/null)"
   _t_true "bcrypt_hash: non-empty hash" _is_nonempty "${_BH}"
   if python3 -c "import bcrypt" 2>/dev/null; then
-    _t_true "bcrypt_hash: bcrypt-format hash" _starts_sha256fmt "${_BH}"
+    _t_true "bcrypt_hash: bcrypt-format hash (\$2…)" _starts_bcryptfmt "${_BH}"
     ab::crypto::bcrypt_verify "test123" "${_BH}" >/dev/null 2>&1 && _BV_RC=0 || _BV_RC=$?
     _t_eq "bcrypt_verify: correct password rc=0 (bcrypt lib)" "0" "${_BV_RC}"
   else
