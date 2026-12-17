@@ -8,6 +8,22 @@
 set -euo pipefail
 
 AB_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Memory guard (2.3.25): this suite was historically OOM-killed (exit 137) on
+# limited-memory machines. Root cause — the arr::map bench called
+# `ab::arr::map _bench_arr _double` with NO result array, and map's documented
+# default is to write back in place, so every iteration doubled every element:
+# 200 iterations = 2^200 chars per element (canary-reproduced 2026-12-18:
+# RSS exploded past 4 GiB and the kernel killed the run). The benches now use
+# dedicated result arrays; this ulimit bounds any future regression to a loud
+# "memory exhausted" allocation error instead of a silent kernel OOM kill.
+# 1 GiB is ample — each forked child gets its own address space under this
+# limit (boot probe bash ≈10 MB, python3 crypto backend ≈30 MB, verified
+# green against boot/crypto/store paths before wiring).
+if ! ulimit -v 1048576 2>/dev/null; then
+  printf '[bench] WARN: could not set the 1 GiB memory guard; running unbounded\n' >&2
+fi
+
 AB_BOOT_MODE="fast"
 AB_PLUGINS_ENABLED=0
 source "${AB_ROOT_DIR}/astrabash.sh"
@@ -102,6 +118,13 @@ _bench_run "math::is_even" 1000 ab::math::is_even 42
 
 printf "\n── Array operations ──\n"
 declare -a _bench_arr=(alpha beta gamma delta epsilon zeta eta theta iota kappa)
+# filter/map mutate their result array IN PLACE when no result name is given
+# (documented arr contract). Benching them against _bench_arr itself meant
+# every iteration grew the array — map doubled it — until the process was
+# OOM-killed (2.3.25 root cause). Each mutating bench now targets a dedicated
+# result array: _bench_arr stays constant across iterations, every benchmark
+# measures the same workload, and the suite is safe on limited-memory hosts.
+declare -a _bench_filter_out=() _bench_map_out=()
 _bench_run "arr::contains (hit)" 500 ab::arr::contains "_bench_arr" "gamma"
 _bench_run "arr::contains (miss)" 500 ab::arr::contains "_bench_arr" "omega"
 _bench_run "arr::index_of (mid)" 500 ab::arr::index_of "_bench_arr" "delta"
@@ -110,9 +133,9 @@ _bench_run "arr::count" 1000 ab::arr::count "_bench_arr"
 _bench_run "arr::first" 1000 ab::arr::first "_bench_arr"
 _bench_run "arr::last" 1000 ab::arr::last "_bench_arr"
 _is_long() { [[ ${#1} -gt 4 ]]; }
-_bench_run "arr::filter (fn)" 200 ab::arr::filter "_bench_arr" "_is_long"
+_bench_run "arr::filter (fn)" 200 ab::arr::filter "_bench_arr" "_is_long" "_bench_filter_out"
 _double() { printf '%s%s' "$1" "$1"; }
-_bench_run "arr::map (fn)" 200 ab::arr::map "_bench_arr" "_double"
+_bench_run "arr::map (fn)" 200 ab::arr::map "_bench_arr" "_double" "_bench_map_out"
 
 printf "\n── Crypto operations ──\n"
 _bench_run "crypto::sha256" 100 ab::crypto::sha256 "hello world benchmark string"
