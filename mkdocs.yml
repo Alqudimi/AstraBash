@@ -215,6 +215,7 @@ nav:
       - cli بالعربية: api/modules/cli.ar.md
       - crypto بالعربية: api/modules/crypto.ar.md
       - clipboard بالعربية: api/modules/clipboard.ar.md
+      - units بالعربية: api/modules/units.ar.md
   - Architecture:
     - Overview: architecture/overview.md
     - Boot Sequence: runtime/boot-sequence.md

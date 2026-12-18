@@ -60,9 +60,41 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   timings, and the full suite is 71/71 green.
 
 ### Docs
-- No API surface change (the `_ab_*_own_starttime` helpers are internal);
-  the fix is fully documented in the function headers with the
-  reproduction numbers above.
+- **color.md rebuilt on the real API (accuracy-audit queue #1 — 27 ghost
+  references cleared to 0).** The page documented a fantasy surface
+  (`red TEXT`/`bg_* TEXT` helpers, `style`, `bold_red`, `if_tty`,
+  `term_colors`, `supports_truecolor`, …) that never existed; the real
+  module is a set of escape-only emitters plus text-safe wrappers. The
+  rebuilt page documents all 31 public functions with byte-exact
+  captures (`od -c`), the depth-2 6x6x6-cube fallback for rgb/hex
+  (including the computed indices 214/71/202/16), the full detection
+  rules (NO_COLOR / TERM=dumb / non-TTY / COLORTERM), the honest
+  "enable() cannot force color on a non-TTY" limitation, the fg-vs-bg
+  unknown-name asymmetry (fg silently falls back to white, bg prints
+  nothing), the degradation matrix (what a CI pipe actually receives),
+  and all 9 error gates verbatim. Two complete runnable examples
+  (status dashboard, truecolor banner with graceful fallback) join
+  `scripts/execute_doc_examples.sh` — 19/19 EXEC-OK.
+- **`scripts/verify_color_doc.sh` (new): 116 assertions, 0 failures** —
+  byte captures in an enabled truecolor state, depth-2 fallback, depth-1
+  silence, degradation under disable, every error message verbatim + rc=1,
+  both theme tables, palette line count, and a zero-ghost audit of the
+  page itself (every `ab::color::*` token on the page must exist in
+  `declare -F`). While writing it, one wrong draft output was caught and
+  corrected before publication (the gradient's last character keeps green
+  at 0 — `24;0;231`, not `24;231;231`).
+- **`units.ar.md` (new): Arabic twin of the units page** — faithful full
+  translation, programmatically verified that all 11 executable code
+  blocks are byte-identical to `units.md`, language-switch links on both
+  pages, registered in `mkdocs.yml` nav. Arabic API pages: 13 -> 14.
+- **`accuracy-audit.md` updated (EN + AR):** queue 27 pages/314 ghost
+  refs -> **26 pages/287**; color joined the fixed table; the live
+  scanner re-run confirmed the remaining flags on previously rebuilt
+  pages (ansi/assert/bench/cli/log/schema/str/time/sys/os) are
+  intentional prose warnings ("what does NOT exist" mapping tables),
+  never inside executable blocks — every example suite stays fully
+  runnable. No API surface change in this release; link check on all
+  touched pages: 0 broken.
 
 ---
 

@@ -270,3 +270,4 @@ And the human form parses the same way it prints: `./script.sh "1h 30m"` starts 
 - [math module](math.md) — integer arithmetic helpers (`math::add`, `math::clamp`, ...)
 - [str module](str.md) — string manipulation for formatting reports
 - [file module](file.md) — `file::size` returns the byte counts this module formats
+- [Arabic twin](units.ar.md) — الترجمة العربية الكاملة لهذه الصفحة

@@ -56,6 +56,21 @@ exported function documented, every example executed before publication:
 | [`cli.md`](modules/cli.md) | 18 | [`cli.ar.md`](modules/cli.ar.md) |
 | [`crypto.md`](modules/crypto.md) | 19 | [`crypto.ar.md`](modules/crypto.ar.md) |
 | [`clipboard.md`](modules/clipboard.md) | 6 | [`clipboard.ar.md`](modules/clipboard.ar.md) |
+| [`color.md`](modules/color.md) | 31 public (+ `_rgb_to_256` internal) | — |
+
+**2026-12-19 (v2.3.26) — color joined the fixed set and the intentional-warning
+classification was re-verified live.** `color.md` was rebuilt on the real
+31-function API (`scripts/verify_color_doc.sh`: 116 assertions, 0 failures —
+byte captures, depth-2 fallback, degradation matrix, verbatim error gates,
+theme tables, and a zero-ghost audit of the page itself);
+`scripts/execute_doc_examples.sh` now runs 19/19 example scripts, 3 of them
+from color.md. The live scanner was re-run and every remaining flag on the
+previously rebuilt pages was checked: the ghost names flagged on
+ansi/assert/bench/cli/log/schema/str/time/sys/os appear **only in prose
+warning boxes and mapping tables** (e.g. ansi.md's "What does NOT exist"
+section mapping `clear_line` to `erase_line`), never inside executable
+example blocks — so they remain intentional mentions and every example
+suite stays fully runnable (19/19 EXEC-OK).
 
 The `schema.md` row was added on 2026-12-14 during the 2.3.10 development run:
 the module's code was hardened (field-name gate, literal default values,
@@ -208,9 +223,10 @@ replacement table are now superseded by the real page.
 
 ## Rebuild queue — طابور إعادة البناء
 
-**27 pages remain to be rebuilt on the real API, carrying
-314 ghost references** (the scanner reports 429 tokens on 39 pages;
-115 of those are the intentional warnings inside the rebuilt pages —
+**26 pages remain to be rebuilt on the real API, carrying
+287 ghost references** (2026-12-19, v2.3.26: `color.md` joined the fixed
+set — the scanner reports 429 tokens on 39 pages; 115 of those are the
+intentional warnings inside the rebuilt pages —
 112 across the eleven rebuilt pages plus 3 in uuid.md's
 accuracy note; the lock/mutex/log_advanced/crypto/clipboard pages now
 report zero).
@@ -220,33 +236,32 @@ every real function documented, every example executed first.
 
 | # | Page | Real fns | Ghost refs | Ghost names documented today |
 | --- | --- | --- | --- | --- |
-| 1 | [`color.md`](modules/color.md) | 32 | 27 | `ab::color::bg_black`, `ab::color::bg_blue`, `ab::color::bg_cyan`, `ab::color::bg_green`, `ab::color::bg_magenta`, `ab::color::bg_red`, `ab::color::bg_white`, `ab::color::bg_yellow`, `ab::color::black`, `ab::color::blue`, `ab::color::bold_blue`, `ab::color::bold_green`, `ab::color::bold_red`, `ab::color::bold_yellow`, `ab::color::cyan`, `ab::color::enabled`, `ab::color::green`, `ab::color::if_tty`, `ab::color::magenta`, `ab::color::red`, `ab::color::reverse`, `ab::color::strikethrough`, `ab::color::style`, `ab::color::supports_truecolor`, `ab::color::term_colors`, `ab::color::white`, `ab::color::yellow` |
-| 2 | [`config.md`](modules/config.md) | 18 | 13 | `ab::config::diff`, `ab::config::get_bool`, `ab::config::get_int`, `ab::config::get_list`, `ab::config::get_required`, `ab::config::is_default`, `ab::config::is_set`, `ab::config::load_defaults`, `ab::config::load_file`, `ab::config::require_keys`, `ab::config::section`, `ab::config::set_default`, `ab::config::validate` |
-| 3 | [`docker.md`](modules/docker.md) | 40 | 12 | `ab::docker::api_version`, `ab::docker::compose_exec`, `ab::docker::copy`, `ab::docker::exec_interactive`, `ab::docker::exists`, `ab::docker::id`, `ab::docker::image_exists`, `ab::docker::ip`, `ab::docker::kill`, `ab::docker::list`, `ab::docker::status`, `ab::docker::system_prune` |
-| 4 | [`env.md`](modules/env.md) | 21 | 13 | `ab::env::ci_name`, `ab::env::get_bool`, `ab::env::get_int`, `ab::env::get_list`, `ab::env::is_ci`, `ab::env::is_not_set`, `ab::env::is_set`, `ab::env::keys`, `ab::env::load_file`, `ab::env::namespace`, `ab::env::require_ci`, `ab::env::set_default`, `ab::env::write_file` |
-| 5 | [`file.md`](modules/file.md) | 32 | 15 | `ab::file::is_dir`, `ab::file::is_empty`, `ab::file::is_newer`, `ab::file::is_older`, `ab::file::mime`, `ab::file::mkdir`, `ab::file::mktemp`, `ab::file::mktemp_dir`, `ab::file::read_lines`, `ab::file::realpath`, `ab::file::stem`, `ab::file::touch`, `ab::file::truncate`, `ab::file::write_atomic`, `ab::file::write_locked` |
-| 6 | [`fmt.md`](modules/fmt.md) | 30 | 15 | `ab::fmt::bin`, `ab::fmt::center`, `ab::fmt::float`, `ab::fmt::fmt`, `ab::fmt::hex`, `ab::fmt::indent`, `ab::fmt::int`, `ab::fmt::interpolate`, `ab::fmt::interpolate_env`, `ab::fmt::ljust`, `ab::fmt::oct`, `ab::fmt::printf`, `ab::fmt::println`, `ab::fmt::rjust`, `ab::fmt::sprintf` |
-| 7 | [`format.md`](modules/format.md) | 15 | 5 | `ab::format::bytes_si`, `ab::format::duration_since`, `ab::format::list`, `ab::format::number_sep`, `ab::format::pad_center` |
-| 8 | [`git.md`](modules/git.md) | 45 | 10 | `ab::git::add`, `ab::git::changed_files`, `ab::git::count_commits`, `ab::git::diff_staged`, `ab::git::is_branch`, `ab::git::is_tag`, `ab::git::last_commit`, `ab::git::last_tag`, `ab::git::remote_branches`, `ab::git::remote_url` |
-| 9 | [`http.md`](modules/http.md) | 19 | 11 | `ab::http::build_url`, `ab::http::download_if_modified`, `ab::http::encode_url`, `ab::http::get_json`, `ab::http::get_silent`, `ab::http::is_ok`, `ab::http::response_header`, `ab::http::set_insecure`, `ab::http::set_max_redirects`, `ab::http::set_proxy`, `ab::http::set_retries` |
-| 10 | [`ini.md`](modules/ini.md) | 12 | 7 | `ab::ini::create`, `ab::ini::delete_key`, `ab::ini::delete_section`, `ab::ini::get_section`, `ab::ini::keys`, `ab::ini::load_section`, `ab::ini::sections` |
-| 11 | [`math.md`](modules/math.md) | 32 | 25 | `ab::math::average`, `ab::math::bc_calc`, `ab::math::bit_and`, `ab::math::bit_lshift`, `ab::math::bit_not`, `ab::math::bit_or`, `ab::math::bit_rshift`, `ab::math::bit_xor`, `ab::math::ceil_div`, `ab::math::eq`, `ab::math::factors`, `ab::math::ge`, `ab::math::gt`, `ab::math::is_even`, `ab::math::is_negative`, `ab::math::is_odd`, `ab::math::is_positive`, `ab::math::is_prime`, `ab::math::is_zero`, `ab::math::le`, `ab::math::lt`, `ab::math::percent_of`, `ab::math::random_choice`, `ab::math::range`, `ab::math::sign` |
-| 12 | [`net.md`](modules/net.md) | 26 | 23 | `ab::net::cidr_to_range`, `ab::net::find_free_port`, `ab::net::if_ip`, `ab::net::if_is_up`, `ab::net::if_mac`, `ab::net::ip_in_cidr`, `ab::net::ip_valid`, `ab::net::is_online`, `ab::net::latency`, `ab::net::local_ip`, `ab::net::mx_records`, `ab::net::port_available`, `ab::net::port_pid`, `ab::net::resolve`, `ab::net::resolve_ipv4`, `ab::net::resolve_ipv6`, `ab::net::reverse_resolve`, `ab::net::scan_ports`, `ab::net::txt_records`, `ab::net::url_decode`, `ab::net::url_encode`, `ab::net::url_parse`, `ab::net::wait_for_host` |
-| 13 | [`notify.md`](modules/notify.md) | 8 | 1 | `ab::notify` |
-| 14 | [`path.md`](modules/path.md) | 20 | 18 | `ab::path::absolute`, `ab::path::find_up`, `ab::path::glob`, `ab::path::is_dir`, `ab::path::is_file`, `ab::path::is_same`, `ab::path::is_symlink`, `ab::path::parent`, `ab::path::parts`, `ab::path::path_append`, `ab::path::path_dirs`, `ab::path::path_has`, `ab::path::path_prepend`, `ab::path::realpath`, `ab::path::sibling`, `ab::path::stem`, `ab::path::temp_file`, `ab::path::without_extension` |
-| 15 | [`pipeline.md`](modules/pipeline.md) | 14 | 9 | `ab::pipeline::add`, `ab::pipeline::compose`, `ab::pipeline::composed`, `ab::pipeline::create`, `ab::pipeline::on_error`, `ab::pipeline::pipe`, `ab::pipeline::run_file`, `ab::pipeline::run_parallel`, `ab::pipeline::set_env` |
-| 16 | [`proc.md`](modules/proc.md) | 24 | 25 | `ab::proc::background`, `ab::proc::children_of`, `ab::proc::cmd_of`, `ab::proc::count`, `ab::proc::exists`, `ab::proc::find`, `ab::proc::kill_all`, `ab::proc::mem_bytes`, `ab::proc::monitor`, `ab::proc::name_of`, `ab::proc::nice`, `ab::proc::open_files`, `ab::proc::parent_of`, `ab::proc::pidfile_cleanup`, `ab::proc::pidfile_read`, `ab::proc::pidfile_valid`, `ab::proc::pidfile_write`, `ab::proc::pids_of`, `ab::proc::reload`, `ab::proc::renice`, `ab::proc::terminate`, `ab::proc::threads`, `ab::proc::uptime_secs`, `ab::proc::user_of`, `ab::proc::wait_any` |
-| 17 | [`progress.md`](modules/progress.md) | 12 | 12 | `ab::progress::bar_inline`, `ab::progress::finish`, `ab::progress::init`, `ab::progress::multi_init`, `ab::progress::multi_refresh`, `ab::progress::multi_set`, `ab::progress::set`, `ab::progress::set_color`, `ab::progress::step_done`, `ab::progress::step_fail`, `ab::progress::step_start`, `ab::progress::steps_init` |
-| 18 | [`prompt.md`](modules/prompt.md) | 9 | 8 | `ab::prompt::ask`, `ab::prompt::ask_required`, `ab::prompt::ask_secret`, `ab::prompt::ask_secret_confirmed`, `ab::prompt::ask_with_validation`, `ab::prompt::menu`, `ab::prompt::select_multiple`, `ab::prompt::yes_or_no` |
-| 19 | [`queue.md`](modules/queue.md) | 12 | 4 | `ab::queue::clear`, `ab::queue::create`, `ab::queue::list`, `ab::queue::wait_and_pop` |
-| 20 | [`retry.md`](modules/retry.md) | 10 | 4 | `ab::retry::preset_database`, `ab::retry::preset_fast`, `ab::retry::preset_network`, `ab::retry::while` |
-| 21 | [`semver.md`](modules/semver.md) | 23 | 7 | `ab::semver::ge`, `ab::semver::le`, `ab::semver::max_satisfying`, `ab::semver::set_build`, `ab::semver::set_prerelease`, `ab::semver::sort_desc`, `ab::semver::strip` |
-| 22 | [`spinner.md`](modules/spinner.md) | 11 | 5 | `ab::spinner::set_failure_color`, `ab::spinner::set_interval`, `ab::spinner::set_success_color`, `ab::spinner::start_named`, `ab::spinner::stop_named` |
-| 23 | [`table.md`](modules/table.md) | 15 | 5 | `ab::table::print`, `ab::table::set_max_width`, `ab::table::set_width`, `ab::table::to_csv`, `ab::table::to_json` |
-| 24 | [`task.md`](modules/task.md) | 27 | 11 | `ab::task::elapsed`, `ab::task::is_complete`, `ab::task::kill`, `ab::task::kill_all`, `ab::task::on_failure`, `ab::task::on_success`, `ab::task::run_sync`, `ab::task::state`, `ab::task::stderr`, `ab::task::tail`, `ab::task::wait_timeout` |
-| 25 | [`template.md`](modules/template.md) | 18 | 3 | `ab::template::clear_var`, `ab::template::include_partial`, `ab::template::render_html` |
-| 26 | [`ui.md`](modules/ui.md) | 36 | 14 | `ab::ui::alert_error`, `ab::ui::alert_info`, `ab::ui::alert_success`, `ab::ui::alert_warning`, `ab::ui::checklist`, `ab::ui::checklist_done`, `ab::ui::columns`, `ab::ui::info_box`, `ab::ui::section`, `ab::ui::stat`, `ab::ui::status_fail`, `ab::ui::status_ok`, `ab::ui::status_pending`, `ab::ui::status_warn` |
-| 27 | [`url.md`](modules/url.md) | 15 | 12 | `ab::url::add_param`, `ab::url::add_params`, `ab::url::encode_path`, `ab::url::host`, `ab::url::is_https`, `ab::url::path`, `ab::url::port`, `ab::url::query`, `ab::url::query_param`, `ab::url::remove_param`, `ab::url::scheme`, `ab::url::valid` |
+| 1 | [`config.md`](modules/config.md) | 18 | 13 | `ab::config::diff`, `ab::config::get_bool`, `ab::config::get_int`, `ab::config::get_list`, `ab::config::get_required`, `ab::config::is_default`, `ab::config::is_set`, `ab::config::load_defaults`, `ab::config::load_file`, `ab::config::require_keys`, `ab::config::section`, `ab::config::set_default`, `ab::config::validate` |
+| 2 | [`docker.md`](modules/docker.md) | 40 | 12 | `ab::docker::api_version`, `ab::docker::compose_exec`, `ab::docker::copy`, `ab::docker::exec_interactive`, `ab::docker::exists`, `ab::docker::id`, `ab::docker::image_exists`, `ab::docker::ip`, `ab::docker::kill`, `ab::docker::list`, `ab::docker::status`, `ab::docker::system_prune` |
+| 3 | [`env.md`](modules/env.md) | 21 | 13 | `ab::env::ci_name`, `ab::env::get_bool`, `ab::env::get_int`, `ab::env::get_list`, `ab::env::is_ci`, `ab::env::is_not_set`, `ab::env::is_set`, `ab::env::keys`, `ab::env::load_file`, `ab::env::namespace`, `ab::env::require_ci`, `ab::env::set_default`, `ab::env::write_file` |
+| 4 | [`file.md`](modules/file.md) | 32 | 15 | `ab::file::is_dir`, `ab::file::is_empty`, `ab::file::is_newer`, `ab::file::is_older`, `ab::file::mime`, `ab::file::mkdir`, `ab::file::mktemp`, `ab::file::mktemp_dir`, `ab::file::read_lines`, `ab::file::realpath`, `ab::file::stem`, `ab::file::touch`, `ab::file::truncate`, `ab::file::write_atomic`, `ab::file::write_locked` |
+| 5 | [`fmt.md`](modules/fmt.md) | 30 | 15 | `ab::fmt::bin`, `ab::fmt::center`, `ab::fmt::float`, `ab::fmt::fmt`, `ab::fmt::hex`, `ab::fmt::indent`, `ab::fmt::int`, `ab::fmt::interpolate`, `ab::fmt::interpolate_env`, `ab::fmt::ljust`, `ab::fmt::oct`, `ab::fmt::printf`, `ab::fmt::println`, `ab::fmt::rjust`, `ab::fmt::sprintf` |
+| 6 | [`format.md`](modules/format.md) | 15 | 5 | `ab::format::bytes_si`, `ab::format::duration_since`, `ab::format::list`, `ab::format::number_sep`, `ab::format::pad_center` |
+| 7 | [`git.md`](modules/git.md) | 45 | 10 | `ab::git::add`, `ab::git::changed_files`, `ab::git::count_commits`, `ab::git::diff_staged`, `ab::git::is_branch`, `ab::git::is_tag`, `ab::git::last_commit`, `ab::git::last_tag`, `ab::git::remote_branches`, `ab::git::remote_url` |
+| 8 | [`http.md`](modules/http.md) | 19 | 11 | `ab::http::build_url`, `ab::http::download_if_modified`, `ab::http::encode_url`, `ab::http::get_json`, `ab::http::get_silent`, `ab::http::is_ok`, `ab::http::response_header`, `ab::http::set_insecure`, `ab::http::set_max_redirects`, `ab::http::set_proxy`, `ab::http::set_retries` |
+| 9 | [`ini.md`](modules/ini.md) | 12 | 7 | `ab::ini::create`, `ab::ini::delete_key`, `ab::ini::delete_section`, `ab::ini::get_section`, `ab::ini::keys`, `ab::ini::load_section`, `ab::ini::sections` |
+| 10 | [`math.md`](modules/math.md) | 32 | 25 | `ab::math::average`, `ab::math::bc_calc`, `ab::math::bit_and`, `ab::math::bit_lshift`, `ab::math::bit_not`, `ab::math::bit_or`, `ab::math::bit_rshift`, `ab::math::bit_xor`, `ab::math::ceil_div`, `ab::math::eq`, `ab::math::factors`, `ab::math::ge`, `ab::math::gt`, `ab::math::is_even`, `ab::math::is_negative`, `ab::math::is_odd`, `ab::math::is_positive`, `ab::math::is_prime`, `ab::math::is_zero`, `ab::math::le`, `ab::math::lt`, `ab::math::percent_of`, `ab::math::random_choice`, `ab::math::range`, `ab::math::sign` |
+| 11 | [`net.md`](modules/net.md) | 26 | 23 | `ab::net::cidr_to_range`, `ab::net::find_free_port`, `ab::net::if_ip`, `ab::net::if_is_up`, `ab::net::if_mac`, `ab::net::ip_in_cidr`, `ab::net::ip_valid`, `ab::net::is_online`, `ab::net::latency`, `ab::net::local_ip`, `ab::net::mx_records`, `ab::net::port_available`, `ab::net::port_pid`, `ab::net::resolve`, `ab::net::resolve_ipv4`, `ab::net::resolve_ipv6`, `ab::net::reverse_resolve`, `ab::net::scan_ports`, `ab::net::txt_records`, `ab::net::url_decode`, `ab::net::url_encode`, `ab::net::url_parse`, `ab::net::wait_for_host` |
+| 12 | [`notify.md`](modules/notify.md) | 8 | 1 | `ab::notify` |
+| 13 | [`path.md`](modules/path.md) | 20 | 18 | `ab::path::absolute`, `ab::path::find_up`, `ab::path::glob`, `ab::path::is_dir`, `ab::path::is_file`, `ab::path::is_same`, `ab::path::is_symlink`, `ab::path::parent`, `ab::path::parts`, `ab::path::path_append`, `ab::path::path_dirs`, `ab::path::path_has`, `ab::path::path_prepend`, `ab::path::realpath`, `ab::path::sibling`, `ab::path::stem`, `ab::path::temp_file`, `ab::path::without_extension` |
+| 14 | [`pipeline.md`](modules/pipeline.md) | 14 | 9 | `ab::pipeline::add`, `ab::pipeline::compose`, `ab::pipeline::composed`, `ab::pipeline::create`, `ab::pipeline::on_error`, `ab::pipeline::pipe`, `ab::pipeline::run_file`, `ab::pipeline::run_parallel`, `ab::pipeline::set_env` |
+| 15 | [`proc.md`](modules/proc.md) | 24 | 25 | `ab::proc::background`, `ab::proc::children_of`, `ab::proc::cmd_of`, `ab::proc::count`, `ab::proc::exists`, `ab::proc::find`, `ab::proc::kill_all`, `ab::proc::mem_bytes`, `ab::proc::monitor`, `ab::proc::name_of`, `ab::proc::nice`, `ab::proc::open_files`, `ab::proc::parent_of`, `ab::proc::pidfile_cleanup`, `ab::proc::pidfile_read`, `ab::proc::pidfile_valid`, `ab::proc::pidfile_write`, `ab::proc::pids_of`, `ab::proc::reload`, `ab::proc::renice`, `ab::proc::terminate`, `ab::proc::threads`, `ab::proc::uptime_secs`, `ab::proc::user_of`, `ab::proc::wait_any` |
+| 16 | [`progress.md`](modules/progress.md) | 12 | 12 | `ab::progress::bar_inline`, `ab::progress::finish`, `ab::progress::init`, `ab::progress::multi_init`, `ab::progress::multi_refresh`, `ab::progress::multi_set`, `ab::progress::set`, `ab::progress::set_color`, `ab::progress::step_done`, `ab::progress::step_fail`, `ab::progress::step_start`, `ab::progress::steps_init` |
+| 17 | [`prompt.md`](modules/prompt.md) | 9 | 8 | `ab::prompt::ask`, `ab::prompt::ask_required`, `ab::prompt::ask_secret`, `ab::prompt::ask_secret_confirmed`, `ab::prompt::ask_with_validation`, `ab::prompt::menu`, `ab::prompt::select_multiple`, `ab::prompt::yes_or_no` |
+| 18 | [`queue.md`](modules/queue.md) | 12 | 4 | `ab::queue::clear`, `ab::queue::create`, `ab::queue::list`, `ab::queue::wait_and_pop` |
+| 19 | [`retry.md`](modules/retry.md) | 10 | 4 | `ab::retry::preset_database`, `ab::retry::preset_fast`, `ab::retry::preset_network`, `ab::retry::while` |
+| 20 | [`semver.md`](modules/semver.md) | 23 | 7 | `ab::semver::ge`, `ab::semver::le`, `ab::semver::max_satisfying`, `ab::semver::set_build`, `ab::semver::set_prerelease`, `ab::semver::sort_desc`, `ab::semver::strip` |
+| 21 | [`spinner.md`](modules/spinner.md) | 11 | 5 | `ab::spinner::set_failure_color`, `ab::spinner::set_interval`, `ab::spinner::set_success_color`, `ab::spinner::start_named`, `ab::spinner::stop_named` |
+| 22 | [`table.md`](modules/table.md) | 15 | 5 | `ab::table::print`, `ab::table::set_max_width`, `ab::table::set_width`, `ab::table::to_csv`, `ab::table::to_json` |
+| 23 | [`task.md`](modules/task.md) | 27 | 11 | `ab::task::elapsed`, `ab::task::is_complete`, `ab::task::kill`, `ab::task::kill_all`, `ab::task::on_failure`, `ab::task::on_success`, `ab::task::run_sync`, `ab::task::state`, `ab::task::stderr`, `ab::task::tail`, `ab::task::wait_timeout` |
+| 24 | [`template.md`](modules/template.md) | 18 | 3 | `ab::template::clear_var`, `ab::template::include_partial`, `ab::template::render_html` |
+| 25 | [`ui.md`](modules/ui.md) | 36 | 14 | `ab::ui::alert_error`, `ab::ui::alert_info`, `ab::ui::alert_success`, `ab::ui::alert_warning`, `ab::ui::checklist`, `ab::ui::checklist_done`, `ab::ui::columns`, `ab::ui::info_box`, `ab::ui::section`, `ab::ui::stat`, `ab::ui::status_fail`, `ab::ui::status_ok`, `ab::ui::status_pending`, `ab::ui::status_warn` |
+| 26 | [`url.md`](modules/url.md) | 15 | 12 | `ab::url::add_param`, `ab::url::add_params`, `ab::url::encode_path`, `ab::url::host`, `ab::url::is_https`, `ab::url::path`, `ab::url::port`, `ab::url::query`, `ab::url::query_param`, `ab::url::remove_param`, `ab::url::scheme`, `ab::url::valid` |
 
 > The ghost-name column is the inventory of what must **disappear** from
 > each page. The real-function set for each module comes from its
@@ -307,7 +322,7 @@ the page correctly documents `ab::crypto::uuid` and
 hmac 2.3.23) و`decrypt_aes` الذي كان يعيد مخرجًا فارغًا على OpenSSL 3.x —
 مع الصفحتين العربيتين `crypto.ar.md` و`clipboard.ar.md` — الصفحات
 العربية الكاملة الآن **13**. تبقى **27 صفحة** في
-طابور إعادة البناء تحمل **314 إشارة شبحية حقيقية** من أصل 429 إشارة
+طابور إعادة البناء تحمل **287 إشارة شبحية حقيقية** من أصل 429 إشارة
 يجريها الماسح (115 منها تحذيرات مقصودة داخل الصفحات المُعاد بناؤها؛
 صفحتا crypto/clipboard يكتبان تحذيراتهما دون بادئة `ab::` فتقول الماسح
 صفرًا عنهما) —

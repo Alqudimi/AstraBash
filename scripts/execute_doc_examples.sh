@@ -122,6 +122,15 @@ extract_block "$crypto_page" "${WORK}/crypto_signed.sh"    31 "signature block O
 extract_block "$crypto_page" "${WORK}/crypto_secret.sh"    32 "round-trip OK"        && sed -i "s#source astrabash.sh#source ${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/crypto_secret.sh"    && run_block "crypto.md"  "encrypted secret at rest" "${WORK}/crypto_secret.sh" || FAILS=$((FAILS+1))
 extract_block "$clip_page"   "${WORK}/clip_fallback.sh"    11 "Clipboard round-trip" && sed -i "s#source astrabash.sh#source ${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/clip_fallback.sh"    && run_block "clipboard.md" "copy with fallback path" "${WORK}/clip_fallback.sh"  || FAILS=$((FAILS+1))
 
+color_page="${AB_ROOT_DIR}/docs/api/modules/color.md"
+
+# Full-script examples from the 2026-12-19 color rebuild (block indices
+# counted on the rebuilt page; the degraded-path output is deterministic
+# on a pipe, which is exactly what CI executes).
+extract_block "$color_page" "${WORK}/color_quick.sh"     1 "ab::color::paint"     && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/color_quick.sh"     && run_block "color.md"  "quick start"          "${WORK}/color_quick.sh"     || FAILS=$((FAILS+1))
+extract_block "$color_page" "${WORK}/color_dash.sh"     10 "ab::color::theme_get" && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/color_dash.sh"     && run_block "color.md"  "status dashboard"     "${WORK}/color_dash.sh"      || FAILS=$((FAILS+1))
+extract_block "$color_page" "${WORK}/color_banner.sh"   11 "ab::color::gradient"  && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/color_banner.sh"   && run_block "color.md"  "truecolor banner"     "${WORK}/color_banner.sh"    || FAILS=$((FAILS+1))
+
 echo
 if [[ "${FAILS}" -eq 0 ]]; then
   printf 'ALL EXAMPLES EXECUTED SUCCESSFULLY\n'
