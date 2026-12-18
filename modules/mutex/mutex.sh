@@ -47,11 +47,32 @@ _ab_mutex_now() {
 # that a recycled-alive pid would block stale recovery indefinitely.
 # Records are "PID" (legacy) or "PID:STARTTIME"; a zombie counts as dead.
 _ab_mutex_own_starttime() {
-  local raw
-  raw="$(cat "/proc/self/stat" 2>/dev/null || printf '')"
-  [[ -n "${raw}" ]] || { printf ''; return 0; }
-  raw="${raw##*) }"
-  printf '%s' "${raw}" | awk '{print $20}'
+  # Sets _AB_MUTEX_OWN_STARTTIME to THIS process's /proc starttime (field 22
+  # of /proc/<pid>/stat, in clock ticks), or "" when /proc is unavailable
+  # (e.g. non-Linux).
+  #
+  # 2.3.26 fix — the old implementation PRINTED the value and was consumed
+  # through a command substitution at both acquire sites:
+  #   printf '%s:%s' "${BASHPID}" "$( _ab_mutex_own_starttime )"
+  # That $() forks a subshell, and "/proc/self" inside it is the SUBSHELL,
+  # not the caller — the recorded fingerprint was a foreign process's
+  # starttime. When the fork crosses a 10 ms scheduler tick boundary from
+  # the caller (routine under load), contenders compare the record against
+  # the live holder's real /proc/<pid>/stat and judge a LIVE holder DEAD,
+  # so stale recovery steals (mv) a live holder's lock. Same false-dead
+  # class as the task-counter duplicate-ids bug (proved with
+  # scripts/diag_starttime_fingerprint.sh: 398/400 mismatches before the
+  # fix). Reading through a plain redirection ("read < /proc/self/stat")
+  # runs in THIS process — no fork — and the result lands in the global
+  # below so the call sites need no substitution either.
+  _AB_MUTEX_OWN_STARTTIME=""
+  local raw=""
+  read -r raw < "/proc/self/stat" 2>/dev/null || return 0
+  raw="${raw##*) }"                       # strip "PID (comm) " — comm may contain spaces
+  local -a _f=()
+  read -r -a _f <<<"${raw}"
+  (( ${#_f[@]} >= 20 )) && _AB_MUTEX_OWN_STARTTIME="${_f[19]}"
+  return 0
 }
 
 _ab_mutex_record_is_holder() {
@@ -192,7 +213,11 @@ ab::mutex::acquire() {
   # contender seeing the transient no-token window simply waits, it never
   # acts on it), then the recycle-proof pid fingerprint.
   printf '%s' "${my_token}" >"${lock_dir}/.token" 2>/dev/null || true
-  printf '%s:%s' "${BASHPID:-${$}}" "$(_ab_mutex_own_starttime)" >"${pid_file}" 2>/dev/null || true
+  # _ab_mutex_own_starttime sets its global IN THIS PROCESS (a command
+  # substitution would fork and fingerprint the fork's /proc/self — see
+  # the function for the 2.3.26 false-dead fix).
+  _ab_mutex_own_starttime
+  printf '%s:%s' "${BASHPID:-${$}}" "${_AB_MUTEX_OWN_STARTTIME}" >"${pid_file}" 2>/dev/null || true
   ab::compat::assoc_set _AB_MUTEX_REGISTRY "${name}" "${BASHPID:-${$}}:$(_ab_mutex_now)"
   ab::compat::assoc_set _AB_MUTEX_TOKENS "${name}" "${my_token}"
   return 0
@@ -223,7 +248,11 @@ ab::mutex::try_acquire() {
   fi
 
   printf '%s' "${my_token}" >"${lock_dir}/.token" 2>/dev/null || true
-  printf '%s:%s' "${BASHPID:-${$}}" "$(_ab_mutex_own_starttime)" >"${pid_file}" 2>/dev/null || true
+  # See ab::mutex::acquire: the starttime must be fingerprinted IN THIS
+  # PROCESS (2.3.26 false-dead fix — a $() fork would read the subshell's
+  # /proc/self).
+  _ab_mutex_own_starttime
+  printf '%s:%s' "${BASHPID:-${$}}" "${_AB_MUTEX_OWN_STARTTIME}" >"${pid_file}" 2>/dev/null || true
   ab::compat::assoc_set _AB_MUTEX_REGISTRY "${name}" "${BASHPID:-${$}}:$(_ab_mutex_now)"
   ab::compat::assoc_set _AB_MUTEX_TOKENS "${name}" "${my_token}"
   return 0

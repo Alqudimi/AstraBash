@@ -374,6 +374,31 @@ wait "${_live_pid}" 2>/dev/null || true
 rm -rf "${_live_dir}"
 
 # ---------------------------------------------------------------------------
+_t_hdr "fingerprint: own starttime is genuinely ours (2.3.26)"
+
+# Same false-dead class as the task counter: the acquire-time fingerprint
+# was consumed through a command substitution whose fork read ITS OWN
+# /proc/self — a foreign starttime. Contenders comparing that record
+# against the live holder's real /proc/<pid>/stat judged a LIVE holder
+# dead and the claim protocol stole a live lock. Regression pins:
+# 1) the fingerprint equals the TRUE starttime, read independently by
+#    addressing /proc/<pid> explicitly (substitution-safe):
+_ab_lock_own_starttime
+_fp="${_AB_LOCK_OWN_STARTTIME}"
+# Ground truth: pid captured OUTSIDE any command substitution — ${BASHPID}
+# expanded inside "$( … )" is the transient fork's own pid.
+_ab_fp_pid="${BASHPID:-${$}}"
+_true_raw="$(cat "/proc/${_ab_fp_pid}/stat" 2>/dev/null || printf '')"
+_true_start="$(printf '%s' "${_true_raw##*) }" | awk '{print $20}')"
+_t_eq "fingerprint: recorded starttime == true /proc/<pid> starttime" \
+  "${_true_start}" "${_fp}"
+_t_eq "fingerprint: ground-truth pid is this shell" \
+  "${_ab_fp_pid}" "$(printf '%s' "${_true_raw%% *}")"
+# 2) a LIVE holder carrying that record is never judged dead:
+_t_true "fingerprint: live self recognized as holder" \
+  _ab_lock_record_is_holder "${BASHPID}:${_fp}"
+
+# ---------------------------------------------------------------------------
 _t_hdr "Cleanup test directory"
 
 ab::lock::cleanup

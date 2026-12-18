@@ -250,6 +250,26 @@ _t_true "sweep: fresh tombstone preserved" test -d "${_tomb_new}"
 rm -rf "${_tomb_new}" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
+# fingerprint: own starttime is genuinely ours (2.3.26)
+# Same false-dead class as the task counter / runtime lock: the acquire
+# fingerprint was consumed through a command substitution whose fork read
+# ITS OWN /proc/self — a foreign starttime — so contenders could judge a
+# LIVE holder dead and steal its mutex via stale recovery. Regression pins:
+_ab_mutex_own_starttime
+_fp="${_AB_MUTEX_OWN_STARTTIME}"
+# Ground truth: pid captured OUTSIDE any command substitution — ${BASHPID}
+# expanded inside "$( … )" is the transient fork's own pid.
+_ab_fp_pid="${BASHPID:-${$}}"
+_true_raw="$(cat "/proc/${_ab_fp_pid}/stat" 2>/dev/null || printf '')"
+_true_start="$(printf '%s' "${_true_raw##*) }" | awk '{print $20}')"
+_t_eq "fingerprint: recorded starttime == true /proc/<pid> starttime" \
+  "${_true_start}" "${_fp}"
+_t_eq "fingerprint: ground-truth pid is this shell" \
+  "${_ab_fp_pid}" "$(printf '%s' "${_true_raw%% *}")"
+_t_true "fingerprint: live self recognized as holder" \
+  _ab_mutex_record_is_holder "${BASHPID}:${_fp}"
+
+# ---------------------------------------------------------------------------
 # Cleanup
 rm -rf "${AB_MUTEX_DIR}"
 

@@ -297,6 +297,39 @@ _t_eq "counter: dead holder stolen, id minted" "$(( ${_counter_before} + 1 ))" "
 _t_false "counter: dead holder lock dir removed after steal" test -d "${_dead_dir}"
 
 # ---------------------------------------------------------------------------
+_t_hdr "fingerprint: own starttime is genuinely ours (2.3.26)"
+
+# Root cause of the once-observed "counter: all 10 parallel ids are unique
+# expected=10 got=9": the holder fingerprint was consumed through a command
+# substitution, whose fork reads ITS OWN /proc/self — a FOREIGN process's
+# starttime. Under load the fork crosses a 10 ms scheduler tick from the
+# caller, contenders compare the record against the live holder's real
+# /proc/<pid>/stat, judge a LIVE holder dead, and the claim protocol
+# destroys a live lock — two contenders inside the counter critical
+# section at once mint the same id. Reproduced 4/40 batches before the
+# fix; deterministic afterwards. Regression pins (both deterministic):
+# 1) the fingerprint equals the process's TRUE starttime read by
+#    addressing /proc/<pid> EXPLICITLY (a substitution is harmless when
+#    the pid is spelled out — the fork cannot change the target pid):
+_ab_task_own_starttime
+_fp="${_AB_TASK_OWN_STARTTIME}"
+# Ground truth: address /proc/<pid> EXPLICITLY with a pid captured OUTSIDE
+# any command substitution — ${BASHPID} expanded INSIDE "$( … )" would be
+# the transient fork's own pid (its starttime is milliseconds later), which
+# is exactly the false-dead class this section pins.
+_ab_fp_pid="${BASHPID:-${$}}"
+_true_raw="$(cat "/proc/${_ab_fp_pid}/stat" 2>/dev/null || printf '')"
+_true_start="$(printf '%s' "${_true_raw##*) }" | awk '{print $20}')"
+_t_eq "fingerprint: recorded starttime == true /proc/<pid> starttime" \
+  "${_true_start}" "${_fp}"
+# ...and the record must name OUR pid, not a transient fork's:
+_t_eq "fingerprint: ground-truth pid is this shell" \
+  "${_ab_fp_pid}" "$(printf '%s' "${_true_raw%% *}")"
+# 2) therefore a LIVE holder carrying that record is never judged dead:
+_t_true "fingerprint: live self recognized as holder" \
+  _ab_task_record_is_holder "${BASHPID}:${_fp}"
+
+# ---------------------------------------------------------------------------
 _t_hdr "Cleanup"
 
 ab::task::cleanup

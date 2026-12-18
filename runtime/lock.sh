@@ -108,11 +108,32 @@ _ab_lock_dir() {
 # to duplicate ids under load.
 # ---------------------------------------------------------------------------
 _ab_lock_own_starttime() {
-  local raw
-  raw="$(cat "/proc/self/stat" 2>/dev/null || printf '')"
-  [[ -n "${raw}" ]] || { printf ''; return 0; }
+  # Sets _AB_LOCK_OWN_STARTTIME to THIS process's /proc starttime (field 22
+  # of /proc/<pid>/stat, in clock ticks), or "" when /proc is unavailable
+  # (e.g. non-Linux).
+  #
+  # 2.3.26 fix — the old implementation PRINTED the value and was consumed
+  # through a command substitution at the acquire site:
+  #   printf '%s:%s' "${BASHPID}" "$( _ab_lock_own_starttime )"
+  # That $() forks a subshell, and "/proc/self" inside it is the SUBSHELL,
+  # not the caller — the recorded fingerprint was a foreign process's
+  # starttime. The fork lands in the same 10 ms scheduler tick as the
+  # caller only by luck; under load it crosses the boundary and contenders
+  # then judge a LIVE holder DEAD and steal (mv) its lock dir — the same
+  # false-dead class that degraded the task counter to duplicate ids
+  # (proved with scripts/diag_starttime_fingerprint.sh: 398/400
+  # mismatches before the fix). Reading through a plain redirection
+  # ("read < /proc/self/stat") runs in THIS process — no fork — and the
+  # result lands in the global below so the call site needs no
+  # substitution either.
+  _AB_LOCK_OWN_STARTTIME=""
+  local raw=""
+  read -r raw < "/proc/self/stat" 2>/dev/null || return 0
   raw="${raw##*) }"                       # strip "PID (comm) " — comm may contain spaces
-  printf '%s' "${raw}" | awk '{print $20}'  # field 22 overall = $20 after the strip
+  local -a _f=()
+  read -r -a _f <<<"${raw}"
+  (( ${#_f[@]} >= 20 )) && _AB_LOCK_OWN_STARTTIME="${_f[19]}"
+  return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -267,7 +288,11 @@ ab::lock::acquire() {
       # observability metadata. A contender that sees this dir before
       # the token lands simply waits — it never acts on that window.
       printf '%s' "${my_token}" >"${lock_dir}/.token" 2>/dev/null || true
-      printf '%s:%s' "${BASHPID:-${$}}" "$(_ab_lock_own_starttime)" >"${lock_dir}/pid" 2>/dev/null || true
+      # _ab_lock_own_starttime sets its global IN THIS PROCESS (a command
+      # substitution would fork and fingerprint the fork's /proc/self —
+      # see the function for the 2.3.26 false-dead fix).
+      _ab_lock_own_starttime
+      printf '%s:%s' "${BASHPID:-${$}}" "${_AB_LOCK_OWN_STARTTIME}" >"${lock_dir}/pid" 2>/dev/null || true
       printf '%s' "${HOSTNAME:-$(hostname 2>/dev/null || printf '?')}" \
         >"${lock_dir}/host" 2>/dev/null || true
       printf '%d' "$(ab::compat::hrtime_ms 2>/dev/null || date +%s%3N)" \

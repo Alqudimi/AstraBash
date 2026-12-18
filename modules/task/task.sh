@@ -82,7 +82,11 @@ _ab_task_new_id() {
     if mkdir "${lock_dir}" 2>/dev/null; then
       # Identity for contender-side liveness checks (best-effort).
       # PID:STARTTIME — see _ab_task_record_is_holder.
-      printf '%s:%s' "${BASHPID:-${$}}" "$(_ab_task_own_starttime)" >"${lock_dir}/pid" 2>/dev/null || true
+      # _ab_task_own_starttime sets its global IN THIS PROCESS (a command
+      # substitution here would fork, and the fork's /proc/self starttime
+      # is a foreign process's — see the function for the 2.3.26 fix).
+      _ab_task_own_starttime
+      printf '%s:%s' "${BASHPID:-${$}}" "${_AB_TASK_OWN_STARTTIME}" >"${lock_dir}/pid" 2>/dev/null || true
       locked=1
     else
       holder_pid="$(cat "${lock_dir}/pid" 2>/dev/null || printf '')"
@@ -162,11 +166,36 @@ _ab_task_err_file() { printf '%s/%s.err' "${_AB_TASK_TMPDIR}" "$1"; }
 # 22 of /proc/<pid>/stat. A zombie (state Z) counts as dead.
 # ---------------------------------------------------------------------------
 _ab_task_own_starttime() {
-  local raw
-  raw="$(cat "/proc/self/stat" 2>/dev/null || printf '')"
-  [[ -n "${raw}" ]] || { printf ''; return 0; }
-  raw="${raw##*) }"
-  printf '%s' "${raw}" | awk '{print $20}'
+  # Sets _AB_TASK_OWN_STARTTIME to THIS process's /proc starttime (field 22
+  # of /proc/<pid>/stat, in clock ticks), or "" when /proc is unavailable
+  # (e.g. non-Linux).
+  #
+  # 2.3.26 fix — the old implementation PRINTED the value and was consumed
+  # through a command substitution:
+  #   printf '%s:%s' "${BASHPID}" "$( _ab_task_own_starttime )"
+  # That $() forks a subshell, and "/proc/self" inside it is the SUBSHELL,
+  # not the caller — so the recorded fingerprint was a foreign process's
+  # starttime. In the common case the fork lands in the same 10 ms scheduler
+  # tick as the caller and the value accidentally matches; under load the
+  # fork crosses the tick boundary, the fingerprint stops matching the live
+  # holder's /proc/<pid>/stat, and contenders judge a LIVE holder DEAD. The
+  # claim protocol then steals (mv) and destroys a live holder's lock dir
+  # and two contenders enter the counter critical section at once —
+  # duplicate task ids (observed once under full-suite load: "10 parallel
+  # spawns -> 9 unique ids"; reproduced 4/40 batches with
+  # scripts/repro_task_id_dup.sh and 398/400 fingerprint mismatches with
+  # scripts/diag_starttime_fingerprint.sh). Reading through a plain
+  # redirection ("read < /proc/self/stat") runs in THIS process — no fork,
+  # so /proc/self is genuinely the caller. The result is returned via the
+  # global below (not stdout) so the call site needs no substitution either.
+  _AB_TASK_OWN_STARTTIME=""
+  local raw=""
+  read -r raw < "/proc/self/stat" 2>/dev/null || return 0
+  raw="${raw##*) }"                       # strip "PID (comm) " — comm may contain spaces
+  local -a _f=()
+  read -r -a _f <<<"${raw}"
+  (( ${#_f[@]} >= 20 )) && _AB_TASK_OWN_STARTTIME="${_f[19]}"
+  return 0
 }
 
 _ab_task_record_is_holder() {

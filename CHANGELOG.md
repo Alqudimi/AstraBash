@@ -6,6 +6,66 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.26] — 2026-12-19
+
+### Fixed
+- **False-dead lock fingerprints — the root cause of the flaky
+  "counter: all 10 parallel ids are unique (expected=10, got=9)" assertion
+  in test_task (and the same latent class in `runtime/lock.sh` and
+  `modules/mutex`).** The holder fingerprint `PID:STARTTIME` was consumed
+  through a command substitution at every acquire site
+  (`printf '%s:%s' "${BASHPID}" "$(_ab_*_own_starttime)"`). That `$()`
+  forks a subshell, and `/proc/self` inside it is the SUBSHELL — so the
+  recorded starttime belonged to a foreign, transient process, not the
+  lock holder. The fork lands in the same 10 ms scheduler tick as its
+  parent only by luck; under load it crosses the boundary, contenders
+  compare the record against the live holder's real `/proc/<pid>/stat`,
+  judge a LIVE holder dead, and the claim protocol then steals (mv) and
+  destroys a live holder's lock directory — two contenders enter the
+  counter critical section at once and mint the same task id.
+  Reproduced before the fix: 4/40 batches of 10 parallel spawns minted
+  duplicate ids (`scripts/repro_task_id_dup.sh`), 398/400 recorded
+  fingerprints mismatched the holder's true starttime
+  (`scripts/diag_starttime_fingerprint.sh`), and
+  `_ab_task_record_is_holder` returned FALSE for a live process carrying
+  the buggy record. After the fix: 0/60 batches with duplicates.
+  The fix reads `/proc/self/stat` through a plain redirection
+  (`read -r raw < /proc/self/stat`) in the CURRENT process — no fork, so
+  `/proc/self` is genuinely the caller — and returns the value via a
+  global (`_AB_TASK_OWN_STARTTIME` / `_AB_LOCK_OWN_STARTTIME` /
+  `_AB_MUTEX_OWN_STARTTIME`) so the call sites need no substitution
+  either. Fixed in all four fingerprint record sites: task counter mint
+  (`modules/task/task.sh`), lock acquire (`runtime/lock.sh`), and both
+  mutex acquire paths (`modules/mutex/mutex.sh`). Version bumped to
+  2.3.26 (runtime/kernel.sh, bin/ab, astrabash.sh, README, docs/index.md).
+
+### Test
+- **9 new regression assertions** pinning the fingerprint contract
+  deterministically in `tests/modules/test_task.sh`,
+  `tests/runtime/test_lock.sh`, `tests/modules/test_mutex.sh`:
+  (1) the recorded starttime equals the holder's TRUE
+  `/proc/<pid>/stat` starttime, read independently with the pid captured
+  OUTSIDE any command substitution — the ground-truth read itself
+  documents the trap that `${BASHPID}` expanded inside `"$( … )"` is the
+  transient fork's own pid (that mistake made the first draft of this
+  assertion fail against the CORRECT fixed code: the "expected" value was
+  the fork's starttime, 38 ticks later than the shell's own);
+  (2) the ground-truth record names the caller's pid, not a fork's;
+  (3) `_ab_*_record_is_holder` on the caller's own record returns TRUE —
+  a live holder is never judged dead (with the old code this was FALSE in
+  ~99.5% of executions on the development sandbox).
+  Time-sensitive suites re-verified after the fix: the three sensitive
+  files (runtime/test_lock, runtime/test_kernel,
+  integration/test_stress) passed 5 consecutive runs each with stable
+  timings, and the full suite is 71/71 green.
+
+### Docs
+- No API surface change (the `_ab_*_own_starttime` helpers are internal);
+  the fix is fully documented in the function headers with the
+  reproduction numbers above.
+
+---
+
 ## [2.3.25] — 2026-12-18
 
 ### Added
