@@ -336,6 +336,61 @@ source astrabash.sh
 
 ---
 
+## Shell Completions
+
+The installer ships tab-completion for the `ab` CLI. Enable it once and every
+command, flag, and target completes as you type:
+
+```bash
+# bash — add to ~/.bashrc, then restart your shell
+echo 'source ~/.local/share/astrabash/completions/bash/ab.bash' >> ~/.bashrc
+
+# zsh — add to ~/.zshrc (the fpath line must come BEFORE compinit)
+echo 'fpath=(~/.local/share/astrabash/completions/zsh $fpath)' >> ~/.zshrc
+echo 'autoload -Uz compinit && compinit' >> ~/.zshrc
+```
+
+What completes where:
+
+| You type | You get |
+|---|---|
+| `ab <TAB>` | the full command set (build, doctor, outdated, …) |
+| `ab inspect <TAB>` | real module ids read from `modules/*/manifest.sh` |
+| `ab deps <TAB>` | the same module ids |
+| `ab new <TAB>` | `module` / `plugin` |
+| `ab list <TAB>` | `modules` / `plugins` / `caps` |
+| `ab doctor <TAB>` | `--fix` |
+| `ab outdated <TAB>` | `--json` |
+
+The completion reads module ids out of the manifests without sourcing them,
+and degrades silently to plain commands when no `modules/` tree is found — it
+never prints errors into your interactive shell.
+
+---
+
+## Stay Updated and Healthy
+
+Two CLI commands keep an installation current and clean:
+
+```bash
+ab outdated          # compare the local version against the latest release tag
+ab doctor --fix      # diagnose the environment, then repair what is repairable
+```
+
+`ab outdated` prints the verdict (`up_to_date`, `update_available`, or
+`ahead` — the normal state on a development checkout) and exits 0 whenever
+the comparison was determined. If it cannot determine the remote state
+(no git checkout, offline, no release tags), it exits 1 with the reason —
+it never silently claims "up to date". Add `--json` for scripts and CI.
+
+`ab doctor --fix` repairs what can be repaired safely: missing directories,
+missing `generated/` assets (one `ab build`), missing executable bits, and
+stale lock tombstones older than the runtime's own TTL. Anything it could
+not fix is reported as an issue, and the exit code equals the number of
+remaining issues (0 = healthy).
+
+---
+
 ## What to Learn Next
 
 Now that you know the basics:

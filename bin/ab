@@ -12,7 +12,9 @@
 # Commands:
 #   build          Generate autoload maps, indexes, and runtime caches
 #   bundle         Create an optimized single-file production bundle
-#   doctor         Run system and runtime diagnostics
+#   doctor [--fix] Run system and runtime diagnostics (--fix repairs
+#                  recoverable issues: missing assets, exec bits, dead locks)
+#   outdated       Compare the local version against the latest release tag
 #   profile        Run a script with profiling enabled
 #   info           Show runtime info and registry stats
 #   list           List registered modules / plugins
@@ -35,7 +37,7 @@ set -euo pipefail
 _AB_BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AB_ROOT_DIR="$(cd "${_AB_BIN_DIR}/.." && pwd)"
 
-readonly AB_CLI_VERSION="2.3.26"
+readonly AB_CLI_VERSION="2.3.27"
 
 _ab_color_red="\033[0;31m"
 _ab_color_green="\033[0;32m"
@@ -66,7 +68,8 @@ ${_ab_color_bold}CORE COMMANDS:${_ab_color_reset}
   ${_ab_color_green}build${_ab_color_reset}              Validate, generate maps, and syntax-check all modules
   ${_ab_color_green}generate${_ab_color_reset}           Fast-generate autoload.map + manifests.cache (no validation)
   ${_ab_color_green}bundle${_ab_color_reset}             Create a single-file optimized production bundle
-  ${_ab_color_green}doctor${_ab_color_reset}             Run diagnostic checks on the runtime environment
+  ${_ab_color_green}doctor${_ab_color_reset} [--fix]     Run diagnostics; --fix repairs recoverable issues
+  ${_ab_color_green}outdated${_ab_color_reset}           Compare local version against the latest release tag
   ${_ab_color_green}health${_ab_color_reset} [--verbose] Quick health check (modules, runtime, generated assets)
   ${_ab_color_green}validate${_ab_color_reset}           Validate all module manifests for correctness
   ${_ab_color_green}optimize${_ab_color_reset}           Optimize modules (strip comments, minimize stubs)
@@ -117,6 +120,8 @@ ${_ab_color_bold}EXAMPLES:${_ab_color_reset}
   ab new module mymodule         # scaffold modules/mymodule/
   ab bundle --output dist/ab.sh  # create production bundle
   ab doctor                      # run full diagnostics
+  ab doctor --fix                # repair recoverable environment issues
+  ab outdated                    # check for newer releases on origin
   ab health --verbose            # quick health check with detail
   ab profile ./my-script.sh      # profile execution time per function
   ab search trim                 # find all functions matching "trim"
@@ -444,11 +449,35 @@ _ab_cmd_bundle() {
 # DOCTOR command
 # ---------------------------------------------------------------------------
 _ab_cmd_doctor() {
+  # --fix: apply safe, recoverable repairs after the checks run:
+  #   * missing required directories   -> mkdir -p
+  #   * missing generated/ assets      -> regenerate via ab build
+  #   * missing executable bits        -> chmod +x on bin/ab / astrabash.sh
+  #   * stale .dead.* lock tombstones  -> removed past the same TTL the
+  #     runtime sweeper uses (AB_LOCK_TOMBSTONE_TTL_S, default 1h)
+  # Unfixable problems (syntax errors, missing runtime files) are reported
+  # and reflected in the exit code: 0 = healthy, N = remaining issue count.
+  local fix_mode=0
+  local _d_arg
+  for _d_arg in "$@"; do
+    case "${_d_arg}" in
+      --fix) fix_mode=1 ;;
+      *)
+        _ab_err "Unknown doctor option: ${_d_arg} (usage: ab doctor [--fix])"
+        return 1
+        ;;
+    esac
+  done
+
   printf "\n${_ab_color_cyan}╔══════════════════════════════════╗${_ab_color_reset}\n"
   printf "${_ab_color_cyan}║   AstraBash Doctor               ║${_ab_color_reset}\n"
-  printf "${_ab_color_cyan}╚══════════════════════════════════╝${_ab_color_reset}\n\n"
+  printf "${_ab_color_cyan}╚══════════════════════════════════╝${_ab_color_reset}\n"
+  if ((fix_mode)); then
+    printf "${_ab_color_cyan}  repair mode: recoverable issues will be fixed${_ab_color_reset}\n"
+  fi
+  printf "\n"
 
-  local issues=0
+  local issues=0 fixed=0
 
   # Shell check
   printf "  ${_ab_color_bold}Shell${_ab_color_reset}\n"
@@ -477,19 +506,44 @@ _ab_cmd_doctor() {
   for d in "${required_dirs[@]}"; do
     if [[ -d "${AB_ROOT_DIR}/${d}" ]]; then
       _ab_ok "  ${d}/"
+    elif ((fix_mode)) && mkdir -p "${AB_ROOT_DIR}/${d}" 2>/dev/null; then
+      _ab_ok "  ${d}/ — created"
+      fixed=$((fixed + 1))
+    elif ((fix_mode)); then
+      _ab_err "  ${d}/ — missing and could not be created"
+      issues=$((issues + 1))
     else
-      _ab_warn "  ${d}/ — missing"
+      _ab_warn "  ${d}/ — missing (repair: ab doctor --fix)"
     fi
   done
 
   # Generated assets
   printf "\n  ${_ab_color_bold}Generated Assets${_ab_color_reset}\n"
-  local asset
+  local asset build_ran=0 build_ok=0
   for asset in generated/autoload.map generated/index.sh; do
     if [[ -f "${AB_ROOT_DIR}/${asset}" ]]; then
       _ab_ok "  ${asset}"
+    elif ((fix_mode)); then
+      # One regeneration attempt covers both assets (ab build produces the
+      # whole generated/ tree); retrying after a failure would only repeat it.
+      if ((build_ran == 0)); then
+        _ab_step "fix: regenerating generated/ via ab build"
+        if _ab_cmd_build >/dev/null 2>&1; then
+          build_ok=1
+        else
+          build_ok=0
+        fi
+        build_ran=1
+      fi
+      if ((build_ok == 1)) && [[ -f "${AB_ROOT_DIR}/${asset}" ]]; then
+        _ab_ok "  ${asset} — regenerated"
+        fixed=$((fixed + 1))
+      else
+        _ab_err "  ${asset} — missing and regeneration failed"
+        issues=$((issues + 1))
+      fi
     else
-      _ab_warn "  ${asset} — run: ab build"
+      _ab_warn "  ${asset} — run: ab build (repair: ab doctor --fix)"
     fi
   done
 
@@ -536,12 +590,79 @@ _ab_cmd_doctor() {
     fi
   done
 
+  # Permissions
+  printf "\n  ${_ab_color_bold}Permissions${_ab_color_reset}\n"
+  local exec_target
+  for exec_target in bin/ab astrabash.sh; do
+    if [[ ! -f "${AB_ROOT_DIR}/${exec_target}" ]]; then
+      _ab_warn "  ${exec_target} — not present (skipped)"
+    elif [[ -x "${AB_ROOT_DIR}/${exec_target}" ]]; then
+      _ab_ok "  ${exec_target} — executable"
+    elif ((fix_mode)) && chmod +x "${AB_ROOT_DIR}/${exec_target}" 2>/dev/null; then
+      _ab_ok "  ${exec_target} — made executable"
+      fixed=$((fixed + 1))
+    elif ((fix_mode)); then
+      _ab_err "  ${exec_target} — chmod +x failed"
+      issues=$((issues + 1))
+    elif [[ "${exec_target}" == "bin/ab" ]]; then
+      # bin/ab must be executable to run at all — a real issue. astrabash.sh
+      # is normally sourced, so a missing bit there is only a warning.
+      _ab_err "  ${exec_target} — not executable (repair: ab doctor --fix)"
+      issues=$((issues + 1))
+    else
+      _ab_warn "  ${exec_target} — not executable (repair: ab doctor --fix)"
+    fi
+  done
+
+  # Lock hygiene (repair mode only): remove stale .dead.* tombstones older
+  # than the TTL the runtime sweeper itself uses. Fresh tombstones are never
+  # touched (a claim may be mid-recovery) and live lock directories are
+  # never touched (dead-holder recovery is the runtime's own protocol).
+  if ((fix_mode)); then
+    printf "\n  ${_ab_color_bold}Lock Hygiene${_ab_color_reset}\n"
+    local lock_root="${AB_LOCK_DIR:-/tmp/astrabash.locks}"
+    local ttl_s="${AB_LOCK_TOMBSTONE_TTL_S:-3600}"
+    local now_s mtime_s tomb age removed=0
+    now_s="$(date +%s 2>/dev/null || printf '0')"
+    if [[ "${now_s}" =~ ^[0-9]+$ ]] && ((now_s > 0)); then
+      for tomb in "${lock_root}"/.dead.*; do
+        [[ -d "${tomb}" ]] || continue
+        mtime_s="$(stat -c %Y "${tomb}" 2>/dev/null || stat -f %m "${tomb}" 2>/dev/null || printf '0')"
+        if [[ ! "${mtime_s}" =~ ^[0-9]+$ ]] || ((mtime_s == 0)); then
+          continue
+        fi
+        age=$((now_s - mtime_s))
+        if ((age >= ttl_s)); then
+          if rm -rf "${tomb}" 2>/dev/null; then
+            _ab_ok "  removed stale tombstone: ${lock_root}/$(basename "${tomb}")"
+            removed=$((removed + 1))
+          fi
+        fi
+      done
+      if ((removed == 0)); then
+        _ab_ok "  no stale tombstones in ${lock_root}"
+      else
+        fixed=$((fixed + removed))
+      fi
+    else
+      _ab_warn "  cannot read the clock — tombstone sweep skipped"
+    fi
+  fi
+
   printf "\n"
+  if ((fix_mode)); then
+    if ((fixed > 0)); then
+      _ab_ok "Repairs applied: ${fixed}"
+    else
+      _ab_info "Nothing to repair"
+    fi
+  fi
   if [[ "${issues}" -eq 0 ]]; then
     printf "${_ab_color_green}All checks passed — runtime is healthy${_ab_color_reset}\n\n"
   else
-    printf "${_ab_color_yellow}${issues} issue(s) found — review warnings above${_ab_color_reset}\n\n"
+    printf "${_ab_color_yellow}${issues} issue(s) remain — review the errors above${_ab_color_reset}\n\n"
   fi
+  return "${issues}"
 }
 
 # ---------------------------------------------------------------------------
@@ -1213,6 +1334,148 @@ _ab_graph_node() {
 }
 
 # ---------------------------------------------------------------------------
+# OUTDATED command — compare the local version against the latest release tag
+# ---------------------------------------------------------------------------
+# Queries the highest vMAJOR.MINOR.PATCH tag on origin (git ls-remote) and
+# compares it with the CLI's own version. Offline-safe by contract: any
+# failure to determine the remote state exits 1 with a clear reason and
+# NEVER silently claims "up to date".
+#
+# Exit codes:
+#   0 — comparison determined (up to date / update available / ahead)
+#   1 — could not determine (no git checkout, no git binary, network
+#       failure, or no vX.Y.Z release tags on origin)
+# ---------------------------------------------------------------------------
+_ab_version_cmp() {
+  # _ab_version_cmp A B — print -1 if A < B, 0 if equal, 1 if A > B.
+  # Inputs must be dotted numeric strings (validated by the caller).
+  # Pure numeric component compare so v2.10.0 correctly beats v2.3.9 — a
+  # lexical sort would rank "10" before "3".
+  local a="${1}" b="${2}"
+  local -a pa=() pb=()
+  local IFS='.'
+  read -r -a pa <<<"${a}"
+  read -r -a pb <<<"${b}"
+  local i x y
+  for ((i = 0; i < ${#pa[@]} || i < ${#pb[@]}; i++)); do
+    x="${pa[i]:-0}"
+    y="${pb[i]:-0}"
+    [[ "${x}" =~ ^[0-9]+$ ]] || x=0
+    [[ "${y}" =~ ^[0-9]+$ ]] || y=0
+    x=$((10#${x}))
+    y=$((10#${y}))
+    if ((x < y)); then
+      printf -- '-1'
+      return 0
+    elif ((x > y)); then
+      printf '1'
+      return 0
+    fi
+  done
+  printf '0'
+  return 0
+}
+
+_ab_cmd_outdated() {
+  local json_mode=0
+  case "${1:-}" in
+    --json) json_mode=1 ;;
+    "") ;;
+    *)
+      _ab_err "Unknown option: ${1} (usage: ab outdated [--json])"
+      return 1
+      ;;
+  esac
+
+  local current="${AB_CLI_VERSION}"
+
+  if ! command -v git &>/dev/null; then
+    _ab_err "git not found — cannot query release tags"
+    return 1
+  fi
+  if ! git -C "${AB_ROOT_DIR}" rev-parse --is-inside-work-tree &>/dev/null; then
+    _ab_err "${AB_ROOT_DIR} is not a git checkout — 'ab outdated' needs origin access to compare release tags"
+    return 1
+  fi
+
+  # Query origin. Guard with `timeout` when available so a dead network
+  # cannot hang the CLI; GIT_TERMINAL_PROMPT=0 forbids interactive auth.
+  local -a timeout_prefix=()
+  if command -v timeout &>/dev/null; then
+    timeout_prefix=(timeout 10)
+  fi
+  local git_out rc_git=0
+  git_out="$(${timeout_prefix[@]+"${timeout_prefix[@]}"} env GIT_TERMINAL_PROMPT=0 \
+    git -C "${AB_ROOT_DIR}" ls-remote --tags origin 'v*' 2>/dev/null)" || rc_git=$?
+  if ((rc_git != 0)); then
+    _ab_err "could not reach origin to list release tags (offline? bad remote?)"
+    return 1
+  fi
+
+  # Collect well-formed release tags: vX.Y.Z exactly. Peeled ^{} refs and
+  # anything else are ignored by the strict pattern.
+  local line ref tag
+  local -a tags=()
+  while IFS= read -r line; do
+    ref="${line##*$'\t'}"
+    [[ "${ref}" == refs/tags/* ]] || continue
+    tag="${ref#refs/tags/}"
+    [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    tags+=("${tag}")
+  done <<<"${git_out}"
+
+  if (( ${#tags[@]} == 0 )); then
+    _ab_err "no release tags (vX.Y.Z) found on origin"
+    return 1
+  fi
+
+  # Pick the highest tag via the numeric comparator.
+  local latest="${tags[0]}" cmp_result t
+  for t in "${tags[@]}"; do
+    cmp_result="$(_ab_version_cmp "${t#v}" "${latest#v}")"
+    if [[ "${cmp_result}" == "1" ]]; then
+      latest="${t}"
+    fi
+  done
+
+  cmp_result="$(_ab_version_cmp "${current}" "${latest#v}")"
+  local status
+  if [[ "${cmp_result}" == "0" ]]; then
+    status="up_to_date"
+  elif [[ "${cmp_result}" == "-1" ]]; then
+    status="update_available"
+  else
+    status="ahead"
+  fi
+
+  if ((json_mode)); then
+    # Values are version digits/dots and fixed status tokens — no escaping
+    # needed, and no user-controlled string reaches this printf.
+    printf '{"current":"%s","latest":"%s","status":"%s"}\n' \
+      "${current}" "${latest}" "${status}"
+  else
+    printf "\n${_ab_color_cyan}AstraBash Version Check${_ab_color_reset}\n\n"
+    printf "  Current:      v%s\n" "${current}"
+    printf "  Latest tag:   %s\n" "${latest}"
+    case "${status}" in
+      up_to_date)
+        _ab_ok "Up to date"
+        ;;
+      update_available)
+        _ab_warn "Update available: v${current} → ${latest}"
+        _ab_step "To update a git clone:  git pull && bash bin/ab build"
+        _ab_step "To update an install:  re-run the installer (bash install.sh)"
+        ;;
+      ahead)
+        _ab_info "Local version is ahead of the latest release tag (development build)"
+        ;;
+    esac
+    printf "\n"
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------------------
 # UPGRADE command — alias for build (semantic difference: also checks outdated)
 # ---------------------------------------------------------------------------
 _ab_cmd_upgrade() {
@@ -1529,6 +1792,7 @@ main() {
     generate | gen) _ab_cmd_generate "$@" ;;
     bundle) _ab_cmd_bundle "$@" ;;
     doctor) _ab_cmd_doctor "$@" ;;
+    outdated) _ab_cmd_outdated "$@" ;;
     validate) _ab_cmd_validate "$@" ;;
     optimize) _ab_cmd_optimize "$@" ;;
     list) _ab_cmd_list "$@" ;;

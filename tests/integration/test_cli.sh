@@ -181,6 +181,154 @@ AB_PLUGINS_ENABLED=0 AB_BOOT_MODE=fast bash "${AB_CMD}" this_command_does_not_ex
 _t_true "unknown command: exits non-zero" bash -c "[[ ${bad_rc} -ne 0 ]]"
 
 # ---------------------------------------------------------------------------
+# ab outdated (deterministic: origin state comes from a stub git on PATH)
+# ---------------------------------------------------------------------------
+_t_hdr "ab outdated"
+
+# The local version must be read from the CLI itself, never hardcoded —
+# this suite outlives version bumps.
+_cur_ver="$(AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" version | sed 's/^AstraBash v//')"
+[[ "${_cur_ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  printf '  cannot determine CLI version — aborting outdated tests\n'
+  exit 1
+}
+
+_out_mock="${_TMPDIR}/mockbin"
+mkdir -p "${_out_mock}"
+
+# Stub git: answers only the two calls `ab outdated` makes. The canned tag
+# set deliberately includes v2.3.9 vs v2.10.0 — a LEXICAL sort would crown
+# v2.3.9 ("10" < "3"); the numeric comparator must pick v2.10.0.
+cat >"${_out_mock}/git" <<'MOCKGIT'
+#!/usr/bin/env bash
+case "$*" in
+  *"rev-parse --is-inside-work-tree"*) printf 'true\n'; exit 0 ;;
+  *"ls-remote --tags"*)
+    printf '1111\trefs/tags/v2.3.9\n'
+    printf '2222\trefs/tags/v2.3.26\n'
+    printf '3333\trefs/tags/v2.3.26^{}\n'
+    printf '4444\trefs/tags/v2.10.0\n'
+    printf '5555\trefs/tags/v2.3.26-rc1\n'
+    exit 0
+    ;;
+  *) exit 9 ;;
+esac
+MOCKGIT
+chmod +x "${_out_mock}/git"
+
+out_rc=0
+out_json="$(PATH="${_out_mock}:${PATH}" AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" outdated --json 2>/dev/null)" || out_rc=$?
+_t_eq "outdated --json (mocked origin): exits 0" "0" "${out_rc}"
+_t_contains "outdated --json: valid JSON fields" "${out_json}" '"current"'
+_t_contains "outdated --json: current version echoed" "${out_json}" "\"current\":\"${_cur_ver}\""
+_t_contains "outdated --json: numeric compare picks v2.10.0" "${out_json}" '"latest":"v2.10.0"'
+_t_contains "outdated --json: detects update_available" "${out_json}" '"status":"update_available"'
+
+out_rc=0
+out_plain="$(PATH="${_out_mock}:${PATH}" AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" outdated 2>/dev/null)" || out_rc=$?
+_t_eq "outdated (plain): exits 0" "0" "${out_rc}"
+_t_contains "outdated: prints current version" "${out_plain}" "Current:      v${_cur_ver}"
+_t_contains "outdated: prints latest tag" "${out_plain}" "Latest tag:   v2.10.0"
+
+# Up-to-date path: origin only carries the current version's tag.
+cat >"${_out_mock}/git" <<'MOCKGIT2'
+#!/usr/bin/env bash
+case "$*" in
+  *"rev-parse --is-inside-work-tree"*) printf 'true\n'; exit 0 ;;
+  *"ls-remote --tags"*) printf '2222\trefs/tags/__CURVER__\n'; exit 0 ;;
+  *) exit 9 ;;
+esac
+MOCKGIT2
+sed -i "s/__CURVER__/v${_cur_ver}/" "${_out_mock}/git"
+out_rc=0
+out_json="$(PATH="${_out_mock}:${PATH}" AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" outdated --json 2>/dev/null)" || out_rc=$?
+_t_eq "outdated: current release tag exits 0" "0" "${out_rc}"
+_t_contains "outdated: reports up_to_date" "${out_json}" '"status":"up_to_date"'
+_t_contains "outdated: latest equals current tag" "${out_json}" "\"latest\":\"v${_cur_ver}\""
+
+# Failure paths must exit 1 and NEVER claim "up to date".
+cat >"${_out_mock}/git" <<'MOCKGIT3'
+#!/usr/bin/env bash
+if [[ "$*" == *"rev-parse --is-inside-work-tree"* ]]; then exit 1; fi
+exit 0
+MOCKGIT3
+out_rc=0
+PATH="${_out_mock}:${PATH}" AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" outdated --json >/dev/null 2>&1 || out_rc=$?
+_t_eq "outdated: not a git checkout exits 1" "1" "${out_rc}"
+
+cat >"${_out_mock}/git" <<'MOCKGIT4'
+#!/usr/bin/env bash
+case "$*" in
+  *"rev-parse --is-inside-work-tree"*) printf 'true\n'; exit 0 ;;
+  *"ls-remote --tags"*) exit 7 ;;
+  *) exit 0 ;;
+esac
+MOCKGIT4
+out_rc=0
+PATH="${_out_mock}:${PATH}" AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" outdated --json >/dev/null 2>&1 || out_rc=$?
+_t_eq "outdated: unreachable origin exits 1" "1" "${out_rc}"
+
+cat >"${_out_mock}/git" <<'MOCKGIT5'
+#!/usr/bin/env bash
+case "$*" in
+  *"rev-parse --is-inside-work-tree"*) printf 'true\n'; exit 0 ;;
+  *"ls-remote --tags"*) printf '1111\trefs/tags/nightly\n'; exit 0 ;;
+  *) exit 0 ;;
+esac
+MOCKGIT5
+out_rc=0
+PATH="${_out_mock}:${PATH}" AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" outdated --json >/dev/null 2>&1 || out_rc=$?
+_t_eq "outdated: no vX.Y.Z release tags exits 1" "1" "${out_rc}"
+
+out_rc=0
+AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" outdated --bogus-flag >/dev/null 2>&1 || out_rc=$?
+_t_eq "outdated: unknown option exits 1" "1" "${out_rc}"
+
+# ---------------------------------------------------------------------------
+# ab doctor --fix (exercised in a scratch root — never mutates the real repo)
+# ---------------------------------------------------------------------------
+_t_hdr "ab doctor --fix"
+
+_fix_root="${_TMPDIR}/fixroot"
+mkdir -p "${_fix_root}/bin" "${_fix_root}/runtime" "${_fix_root}/modules" "${_fix_root}/docs" "${_fix_root}/tests"
+cp "${AB_CMD}" "${_fix_root}/bin/ab"
+cp "${AB_ROOT_DIR}"/runtime/*.sh "${_fix_root}/runtime/"
+cp -r "${AB_ROOT_DIR}/modules/." "${_fix_root}/modules/"
+
+# Break everything doctor --fix can repair: no generated/, no plugins/ dir,
+# no exec bit on bin/ab (run via `bash` so the missing bit does not matter).
+rm -rf "${_fix_root}/generated" "${_fix_root}/plugins"
+chmod -x "${_fix_root}/bin/ab"
+fix_rc=0
+AB_PLUGINS_ENABLED=0 bash "${_fix_root}/bin/ab" doctor --fix >/dev/null 2>&1 || fix_rc=$?
+_t_eq "doctor --fix: exits 0 after repairs" "0" "${fix_rc}"
+_t_true "doctor --fix: regenerated generated/" bash -c "[[ -f '${_fix_root}/generated/autoload.map' ]]"
+_t_true "doctor --fix: created missing plugins/" bash -c "[[ -d '${_fix_root}/plugins' ]]"
+_t_true "doctor --fix: restored exec bit on bin/ab" bash -c "[[ -x '${_fix_root}/bin/ab' ]]"
+
+# Second pass on the now-healthy root: nothing left to repair, exits 0.
+fix_rc=0
+fix_out="$(AB_PLUGINS_ENABLED=0 bash "${_fix_root}/bin/ab" doctor --fix 2>/dev/null)" || fix_rc=$?
+_t_eq "doctor --fix: healthy root exits 0" "0" "${fix_rc}"
+_t_contains "doctor --fix: healthy summary" "${fix_out}" "All checks passed"
+
+# Stale tombstones: past the runtime TTL get removed, fresh ones are kept.
+_tomb_locks="${_TMPDIR}/fixlocks"
+mkdir -p "${_tomb_locks}/.dead.oldcase.1" "${_tomb_locks}/.dead.freshcase.2"
+touch -d '2 hours ago' "${_tomb_locks}/.dead.oldcase.1"
+AB_PLUGINS_ENABLED=0 AB_LOCK_DIR="${_tomb_locks}" bash "${_fix_root}/bin/ab" doctor --fix >/dev/null 2>&1
+_t_false "doctor --fix: stale tombstone removed" bash -c "[[ -d '${_tomb_locks}/.dead.oldcase.1' ]]"
+_t_true "doctor --fix: fresh tombstone kept" bash -c "[[ -d '${_tomb_locks}/.dead.freshcase.2' ]]"
+
+# Contract guards.
+fix_rc=0
+AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" doctor --bogus >/dev/null 2>&1 || fix_rc=$?
+_t_eq "doctor: unknown option exits 1" "1" "${fix_rc}"
+fix_rc=0
+AB_PLUGINS_ENABLED=0 bash "${AB_CMD}" doctor >/dev/null 2>&1 || fix_rc=$?
+_t_eq "doctor: healthy repo exits 0" "0" "${fix_rc}"
+
+# ---------------------------------------------------------------------------
 # Results
 # ---------------------------------------------------------------------------
 printf '\n\033[1;36m── CLI Test Results ──\033[0m\n'

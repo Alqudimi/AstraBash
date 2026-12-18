@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://img.shields.io/badge/AstraBash-v2.3.26-6366f1?style=for-the-badge&logo=gnu-bash&logoColor=white" alt="AstraBash v2.3.26"/>
+<img src="https://img.shields.io/badge/AstraBash-v2.3.27-6366f1?style=for-the-badge&logo=gnu-bash&logoColor=white" alt="AstraBash v2.3.27"/>
 <img src="https://img.shields.io/badge/Bash-4.4%2B-4EAA25?style=for-the-badge&logo=gnu-bash&logoColor=white" alt="Bash 4.4+"/>
 <img src="https://img.shields.io/badge/Zsh-5.0%2B-F15A24?style=for-the-badge" alt="Zsh 5.0+"/>
 <img src="https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge" alt="MIT License"/>
@@ -207,6 +207,32 @@ name="world"
 upper="$(ab::str::upper "${name}")"
 ab::log::info "Uppercased: ${upper}"
 ```
+
+### Shell Completions
+
+Tab-completion for the `ab` CLI — commands, scaffold targets, and even real
+module ids for `ab inspect <TAB>`:
+
+```bash
+# bash — add to ~/.bashrc
+echo 'source ~/.local/share/astrabash/completions/bash/ab.bash' >> ~/.bashrc
+
+# zsh — add to ~/.zshrc (fpath line must come BEFORE compinit)
+echo 'fpath=(~/.local/share/astrabash/completions/zsh $fpath)' >> ~/.zshrc
+echo 'autoload -Uz compinit && compinit' >> ~/.zshrc
+```
+
+### Stay Updated
+
+```bash
+ab outdated          # compare your version against the latest release tag
+ab doctor --fix      # diagnose the environment and repair recoverable issues
+```
+
+`ab outdated` exits 0 when the comparison succeeded (up to date / update
+available / ahead of the release tags) and 1 when it could not determine the
+remote state — it never silently claims "up to date". Add `--json` for
+machine-readable output.
 
 ---
 

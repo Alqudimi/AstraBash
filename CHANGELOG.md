@@ -6,6 +6,78 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.27] — 2026-12-19
+
+### Added
+- **`ab outdated` — check the local version against the latest release tag
+  on origin.** Queries the highest `vMAJOR.MINOR.PATCH` tag via
+  `git ls-remote --tags origin 'v*'` and reports one of three verdicts:
+  `up_to_date`, `update_available`, or `ahead` (local newer than any
+  release tag — the normal state on a development checkout). Offline-safe
+  by contract: ANY failure to determine the remote state (no git checkout,
+  no git binary, network failure, no well-formed release tags) exits 1
+  with a clear reason and NEVER silently claims "up to date". The remote
+  call is guarded with `timeout 10` when available and
+  `GIT_TERMINAL_PROMPT=0` so it can never hang or prompt. `--json` emits
+  `{"current":…,"latest":…,"status":…}` for scripts and AI agents. Tag
+  selection uses a pure numeric component comparator (`_ab_version_cmp`,
+  `10#`-guarded against octal misparse) — v2.10.0 correctly beats v2.3.9,
+  which a lexical sort gets wrong (regression-tested with a stub git on
+  PATH, so the suite stays deterministic offline). Peeled `^{}` refs and
+  non-release tags are ignored by a strict `^v[0-9]+\.[0-9]+\.[0-9]+$`
+  pattern. Exit codes: 0 = comparison determined, 1 = could not determine.
+- **Shell completions for bash and zsh.** `completions/bash/ab.bash`
+  registers `complete -F _ab_completions ab` and completes the full
+  command set, `ab new` → `module|plugin`, `ab list` →
+  `modules|plugins|caps`, `ab doctor` → `--fix`, `ab outdated` →
+  `--json`, and — best effort — real MODULE ids for `ab inspect <TAB>` /
+  `ab deps <TAB>` (module ids are read from manifests with sed, never
+  sourced into the interactive shell; degrades silently to nothing when
+  no `modules/` tree is found). The command list is static on purpose so
+  completion never has to run `ab`. `completions/zsh/_ab` mirrors the
+  same set with `_describe`-based descriptions. COMPREPLY is filled via a
+  while-read loop (no `$(compgen …)` word-splitting). `install.sh` now
+  copies both files into `${PREFIX}/completions/`, prints RC-file hints
+  in the summary, and skips gracefully on source trees that predate
+  `completions/`. 28 new assertions in
+  `tests/integration/test_completions.sh` (new file, 72nd test file).
+- **`ab doctor --fix` — auto-repair for recoverable environment issues.**
+  Doctor previously could only warn; it now accepts `--fix` and applies
+  four safe repairs: missing required directories (`mkdir -p`), missing
+  `generated/` assets (one `ab build` regeneration attempt), missing
+  executable bits (`chmod +x` on `bin/ab` / `astrabash.sh`), and stale
+  `.dead.*` lock tombstones — removed only past the SAME TTL the runtime
+  sweeper uses (`AB_LOCK_TOMBSTONE_TTL_S`, default 1h, mtime read via the
+  same GNU/BSD stat fallback as `runtime/lock.sh`); fresh tombstones and
+  live lock directories are never touched. Non-fixable problems (syntax
+  errors, missing runtime files) stay errors. Doctor now also RETURNS its
+  remaining issue count as the exit code (0 = healthy), and without
+  `--fix` only `bin/ab` losing its exec bit counts as an issue — a
+  non-executable `astrabash.sh` stays a warning because the file is
+  normally sourced, so fresh clones don't get a false "unhealthy".
+  Tested end-to-end in a scratch root (missing assets, missing dir,
+  stripped exec bit, stale+fresh tombstones) — the real repo is never
+  mutated by the tests.
+
+### Fixed
+- **`install.sh` claimed `v2.1.0` in its banner while installing a 2.3.x
+  runtime** — the installer's display constant is now synced with the
+  real release version (2.3.27).
+
+### Test
+- `tests/integration/test_cli.sh` grew from 37 to 62 assertions: 15 for
+  `ab outdated` (mocked origin incl. the numeric-vs-lexical comparator
+  regression, up-to-date, not-a-checkout, unreachable origin, no release
+  tags, unknown option, plain+JSON output) and 10 for `ab doctor --fix`
+  (scratch-root repairs, idempotent second pass, tombstone
+  stale-removed/fresh-kept, unknown option, healthy exit code).
+- New test file `tests/integration/test_completions.sh` (28 assertions):
+  registration, command set, prefix narrowing, all subcommand contexts,
+  dynamic module ids, silent degradation without a modules/ tree, zsh
+  header contract (zsh -n when zsh exists), installer integration.
+
+---
+
 ## [2.3.26] — 2026-12-19
 
 ### Fixed
