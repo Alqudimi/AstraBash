@@ -1,0 +1,90 @@
+#compdef ab
+# =============================================================================
+# AstraBash — zsh completion for the `ab` CLI
+# =============================================================================
+# Install:
+#
+#   mkdir -p ~/.zsh/completions
+#   cp completions/zsh/_ab ~/.zsh/completions/
+#   echo 'fpath=(~/.zsh/completions $fpath)' >> ~/.zshrc
+#   echo 'autoload -Uz compinit && compinit' >> ~/.zshrc
+#
+# The fpath line must come BEFORE compinit runs. The file must be named `_ab`
+# (the leading underscore + command name is how zsh's compinit finds it).
+#
+# The command list is kept in sync with the dispatcher at the bottom of
+# bin/ab — the same set the bash completion carries.
+# =============================================================================
+
+_ab() {
+  local -a cmds
+  cmds=(
+    'build:Validate, generate maps, and syntax-check all modules'
+    'generate:Fast-generate autoload.map + manifests.cache (no validation)'
+    'gen:Alias for generate'
+    'bundle:Create a single-file optimized production bundle'
+    'doctor:Run diagnostics (--fix repairs recoverable issues)'
+    'outdated:Compare local version against the latest release tag'
+    'validate:Validate all module manifests'
+    'optimize:Optimize modules (strip comments, minimize stubs)'
+    'upgrade:Regenerate all generated assets (alias: build)'
+    'health:Quick health check (modules, runtime, generated assets)'
+    'info:Show runtime version, module count, and registry stats'
+    'list:List registered modules, plugins, or capabilities'
+    'inspect:Show detailed module information'
+    'deps:Show dependency tree for a module'
+    'graph:Show full dependency graph (all or per-module)'
+    'search:Search functions across all modules by name/pattern'
+    'changelog:Show last N git commits or CHANGELOG.md'
+    'new:Scaffold a new module or plugin'
+    'profile:Run a script with profiling output'
+    'bench:Run the benchmark suite'
+    'test:Run unit/integration tests'
+    'lint:Lint all module .sh files for syntax errors'
+    'run:Run a script with the full AstraBash runtime loaded'
+    'repl:Start an interactive AstraBash REPL session'
+    'watch-mode:Watch source files and rebuild on change'
+    'init:Initialize a new AstraBash project directory'
+    'version:Print version'
+    'help:Show help'
+  )
+
+  _arguments -C \
+    '1:command:->cmd' \
+    '*::argument:->args'
+
+  case "$state" in
+    cmd)
+      _describe 'AstraBash command' cmds
+      ;;
+    args)
+      case "$words[1]" in
+        new)
+          _values 'scaffold target' module plugin
+          ;;
+        list)
+          _values 'list target' modules plugins caps
+          ;;
+        doctor)
+          _values 'option' '--fix'
+          ;;
+        outdated)
+          _values 'option' '--json'
+          ;;
+        inspect|deps)
+          local -a mods
+          local _root="${AB_ROOT:-${HOME}/.local/share/astrabash}"
+          if [[ -d "${_root}/modules" ]]; then
+            mods=(${(f)"$(command ls "${_root}/modules" 2>/dev/null)"})
+            _describe 'module' mods
+          fi
+          ;;
+        *)
+          _values 'global option' '--no-color' '--debug' '--json' '--help' '--version'
+          ;;
+      esac
+      ;;
+  esac
+}
+
+_ab "$@"

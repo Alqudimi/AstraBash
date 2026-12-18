@@ -27,7 +27,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 readonly _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly _AB_NAME="AstraBash"
-readonly _AB_VERSION="2.1.0"
+readonly _AB_VERSION="2.3.27"
 readonly _AB_MIN_BASH=4
 readonly _AB_MIN_ZSH=5
 
@@ -330,6 +330,8 @@ _do_install() {
     "${_PREFIX}/modules" \
     "${_PREFIX}/plugins" \
     "${_PREFIX}/generated" \
+    "${_PREFIX}/completions/bash" \
+    "${_PREFIX}/completions/zsh" \
     "${_PREFIX}/bin"
 
   # Core entry point
@@ -360,6 +362,16 @@ _do_install() {
   _info "Installing: bin/ab"
   _run cp -f "${src}/bin/ab" "${_PREFIX}/bin/ab"
   _run chmod +x "${_PREFIX}/bin/ab"
+
+  # Shell completions (bash + zsh) — skipped gracefully on source trees
+  # that predate the completions/ directory.
+  if [[ -f "${src}/completions/bash/ab.bash" && -f "${src}/completions/zsh/_ab" ]]; then
+    _info "Installing: completions/"
+    _run cp -f "${src}/completions/bash/ab.bash" "${_PREFIX}/completions/bash/ab.bash"
+    _run cp -f "${src}/completions/zsh/_ab" "${_PREFIX}/completions/zsh/_ab"
+  else
+    _warn "completions/ not found in source — skipping (older source tree?)"
+  fi
 
   _ok "Files installed to: ${_PREFIX}"
 
@@ -517,6 +529,11 @@ SHELL_BLOCK
     printf '  1. Source manually:     %bsource %s/astrabash.sh%b\n' "${_C_CYAN}" "${_PREFIX}" "${_C_RESET}"
     printf '  2. Verify:              %bab::doctor%b\n' "${_C_CYAN}" "${_C_RESET}"
   fi
+  printf '\n'
+  printf '%bShell completions (optional):%b\n' "${_C_BOLD}" "${_C_RESET}"
+  printf '  bash: add to ~/.bashrc      source %s/completions/bash/ab.bash\n' "${_PREFIX}"
+  printf '  zsh:  add to ~/.zshrc       fpath=(%s/completions/zsh $fpath)\n' "${_PREFIX}"
+  printf '                               autoload -Uz compinit && compinit\n'
   printf '\n'
 
   [[ "${verify_ok}" -eq 1 ]] || exit 1
