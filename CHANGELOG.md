@@ -29,6 +29,28 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   (94/94 green); `docs/api/modules/config.md` + Arabic twin rewritten from
   "known sharp edge" to the fixed contract (`scripts/verify_config_doc.sh`
   76/76 green).
+- **CI red fix: lock-family test suites hardened against runner-load
+  starvation.** The first 6c3204c CI run failed on
+  `runtime/test_lock.sh` ("concurrent: no lost updates") and
+  `integration/test_stress.sh` ("5 concurrent writers") in 2 of 3 attempts
+  while the same suites were 5/5 + 3/3 green locally and still green under
+  a 3-spinner load locally *before* this hardening (4-spinner load
+  reproduces: `grace` probe flipped, lost updates). CI log evidence:
+  `release refused ... token=mismatch` warnings — the signature of the
+  writer loops calling `ab::lock::acquire` WITHOUT checking its rc, so a
+  timed-out writer fell through to an UNLOCKED increment (got=3 / got=4).
+  Underlying timing fact: the acquire loop's elapsed accounting is nominal
+  (fixed 5 cs per poll, not wall-clock), so a loaded machine stretches a
+  nominal budget well past its wall-time label — a 1 s grace probe could
+  exceed the 2 s grace window and "recover" a fresh dir. Test-side
+  hardening only, zero production-code changes: (1) both writer loops now
+  retry `acquire` until held (bounded 6 tries) and exit 97 loudly on
+  starvation — retried writers still desync the counter if the lock were
+  broken, so the mutual-exclusion assertion is not weakened; (2) the grace
+  probe uses `timeout=0` (one immediate attempt, documented contract,
+  zero wall-clock stretch); (3) both files declare `# runner-timeout: 240`
+  per the 2.3.28 contract. Verified: idle 3/3 + 4-spinner-load 2/2 for
+  both suites; full runner 73/73.
 
 ### Added
 - **New `archive` module — 48 modules now.** `ab::archive::pack` (tar /

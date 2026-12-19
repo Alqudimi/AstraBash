@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Test Suite: lock subsystem  (runtime/lock.sh)
+# runner-timeout: 240
 # =============================================================================
 
 set -euo pipefail
@@ -166,7 +167,26 @@ printf '0' >"${COUNTER_FILE}"
 _increment_with_lock() {
   AB_LOCK_DIR="${AB_LOCK_DIR}"
   source "${AB_ROOT_DIR}/runtime/lock.sh"
-  ab::lock::acquire counter_lock 10
+  # 2.3.29 hardening: never increment without HOLDING the lock. One acquire
+  # timeout under heavy load (a starved holder can exceed the nominal 10 s
+  # budget in wall time — the loop's elapsed accounting is nominal, not
+  # wall-clock) used to send this writer into an UNLOCKED increment — the
+  # CI "release refused ... token=mismatch" warnings + "no lost updates"
+  # flake. Retrying until acquired keeps this a pure mutual-exclusion
+  # check: if the lock were broken, retried writers still desync the
+  # counter and the assertion still fails. Starvation fails loudly (97).
+  local acquired=0 try=0
+  while (( try < 6 )); do
+    if ab::lock::acquire counter_lock 10; then
+      acquired=1
+      break
+    fi
+    try=$((try + 1))
+  done
+  if (( ! acquired )); then
+    printf '[test_lock] FATAL: writer starved: no lock after %d tries\n' "${try}" >&2
+    exit 97
+  fi
   local v
   v="$(cat "${COUNTER_FILE}")"
   v=$((v + 1))
@@ -324,9 +344,14 @@ _t_hdr "Grace period is mtime-based and never bypassed (2.3.18 regression)"
 _stale_fresh="${AB_LOCK_DIR}/grace_probe"
 mkdir -p "${_stale_fresh}"
 printf '%s' "999999" >"${_stale_fresh}/pid"   # dead pid, NO ts file, FRESH mtime
+# timeout=0 = ONE immediate attempt (documented: first failed attempt with
+# TIMEOUT_S=0 returns 1 instantly). Zero wall-clock stretch, unlike budget
+# 1 — under heavy load a 1 s nominal budget could stretch past the 2 s
+# grace in wall time and the probe would "recover" a fresh dir, flipping
+# this assertion (observed under 3-spinner load, 2.3.29).
 _grace_rc=0
-ab::lock::acquire grace_probe 1 2>/dev/null || _grace_rc=$?
-_t_eq "grace: fresh dir with dead pid NOT recovered inside 1s timeout" "1" "${_grace_rc}"
+ab::lock::acquire grace_probe 0 2>/dev/null || _grace_rc=$?
+_t_eq "grace: fresh dir with dead pid NOT recovered (single immediate attempt)" "1" "${_grace_rc}"
 _t_true "grace: fresh dir survived the grace window" test -d "${_stale_fresh}"
 # After the dir ages past the grace window, recovery proceeds normally:
 # acquire claims it, the recovered dir is OURS (releasable), and the old

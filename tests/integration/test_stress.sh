@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# runner-timeout: 240
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -145,7 +146,24 @@ for _s in $(seq 1 ${PROCS}); do
   (
     export AB_LOCK_DIR
     source "${AB_ROOT_DIR}/runtime/lock.sh"
-    ab::lock::acquire "stress_counter" 30
+    # 2.3.29 hardening (mirrors tests/runtime/test_lock.sh): never increment
+    # without HOLDING the lock. A timed-out acquire under load used to fall
+    # through to an UNLOCKED increment — the CI "5 concurrent writers" flake
+    # ("release refused ... token=mismatch" warnings in the log). Retry
+    # until acquired; starvation exits loudly (97) instead of racing.
+    acquired=0
+    try=0
+    while (( try < 6 )); do
+      if ab::lock::acquire "stress_counter" 30; then
+        acquired=1
+        break
+      fi
+      try=$((try + 1))
+    done
+    if (( ! acquired )); then
+      printf '[test_stress] FATAL: writer starved: no lock after %d tries\n' "${try}" >&2
+      exit 97
+    fi
     current="$(cat "${COUNTER_FILE}")"
     printf '%d' $((current + 1)) >"${COUNTER_FILE}"
     ab::lock::release "stress_counter"
