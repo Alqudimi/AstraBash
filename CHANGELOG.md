@@ -6,6 +6,48 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.28] — 2026-12-20
+
+### Fixed
+- **Test runner timeout contract vs live-network test files (root-cause fix
+  for the first red `modules/test_http.sh` since 2.3.6).** Reproduced, not
+  guessed: `tests/runner.sh` wrapped EVERY test file in a hard 30 s ceiling,
+  while `tests/modules/test_http.sh` performs four sequential live requests
+  to httpbin.org whose per-request ceilings were connect 30 s / max-time 90 s
+  (`_AB_HTTP_TIMEOUT` default 30 → `--max-time timeout*3`). Measured file
+  wall time under identical conditions: 3.0 s / 18.0 s / >30 s (killed,
+  exit 124 → FAIL) — the file itself always passes in isolation, so the
+  contract between a live-network file and the runner's global ceiling was
+  the actual defect. Two-part principled fix:
+  1. **`tests/runner.sh` — per-file declared ceilings.** A test file may
+     now declare its own ceiling in its header with
+     `# runner-timeout: N` (integer 1..600, parsed from the first 12 lines
+     at discovery time; malformed or out-of-range values are ignored and
+     the global default applies). The declaration overrides `--timeout`
+     for that file only — `--timeout` remains the default for undeclared
+     files — because the file knows its own worst case better than the
+     invocation does. Documented in `--help`.
+  2. **`tests/modules/test_http.sh` — deterministic wall-time containment.**
+     The file declares `# runner-timeout: 120` and adds a one-shot
+     preflight probe (5 s connect / 8 s hard cap): when httpbin.org is
+     unreachable the live GET/POST/download sections degrade to explicit
+     SKIP lines (their per-assertion response-empty contract was already
+     honest) instead of burning four full request ceilings, while all
+     offline sections (encoding, config, robustness, registration) always
+     run. Live sections now run with `set_timeout 8` (connect 8 s /
+     max-time 24 s per request) → worst case 4 × 24 s = 96 s + preflight
+     8 s + offline ≈ 2 s < the declared 120 s ceiling: the file can no
+     longer exceed its ceiling under any combination of slowness, and
+     slow-but-alive responses simply hit the SKIP contract. Endpoint
+     healthy → 52 assertions green; endpoint slow → bounded skips, still
+     green; endpoint down → preflight skip in ~8 s. Verified functionally:
+     with `--timeout 5` the file now completes (its declared ceiling wins)
+     where the old contract killed it at 5 s. No other test file exceeded
+     20 s in a full per-file timing sweep (72/72, zero failures), so no
+     other file needs a declaration.
+
+---
+
 ## [2.3.27] — 2026-12-19
 
 ### Added

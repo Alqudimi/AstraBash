@@ -12,6 +12,14 @@
 #   tests/runner.sh --tap        # output in TAP format
 #   tests/runner.sh --fail-fast  # stop on first failure
 #   tests/runner.sh --verbose    # verbose output per test file
+#
+# Per-file timeout declaration (v2.3.28):
+#   A test file that legitimately needs longer than the default ceiling —
+#   e.g. a live-network smoke suite — declares its own ceiling in its header:
+#     # runner-timeout: 120
+#   The declaration overrides the --timeout default for that file only;
+#   every other file keeps the global default. The value must be an integer
+#   between 1 and 600 seconds; anything else is ignored (default applies).
 # =============================================================================
 
 set -euo pipefail
@@ -38,6 +46,11 @@ VERBOSE=0
 MAX_JOBS=4
 _RUNNER_TIMEOUT=30
 
+# Per-file declared ceilings: FILE_TIMEOUT["/abs/path"] = seconds.
+# Populated at discovery time from the "# runner-timeout: N" header
+# convention; files without a declaration use _RUNNER_TIMEOUT.
+declare -A FILE_TIMEOUT=()
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --parallel) PARALLEL=1 ;;
@@ -52,6 +65,9 @@ while [[ $# -gt 0 ]]; do
       _RUNNER_TIMEOUT="$2"
       shift
       ;;
+    # NB: --timeout sets the DEFAULT ceiling only. A file that declares its
+    # own "# runner-timeout: N" keeps that ceiling regardless of --timeout —
+    # the file knows its own worst case better than the invocation does.
     --no-color) _C_RESET="" _C_GREEN="" _C_RED="" _C_YELLOW="" _C_CYAN="" _C_GRAY="" _C_BOLD="" ;;
     --help | -h)
       cat <<EOF
@@ -66,6 +82,12 @@ Options:
   --verbose       Show full test output for each file
   --no-color      Disable color output
   --help          Show this help
+
+Timeout:
+  Default ceiling: 30s per file (override with --timeout N).
+  A file may declare its own ceiling in its header — "# runner-timeout: N"
+  (integer 1..600). The declaration wins for that file regardless of
+  --timeout, which only changes the default for undeclared files.
 
 Pattern:
   Filter test files by glob pattern (e.g., "str", "runtime")
@@ -98,6 +120,24 @@ if [[ ${#TEST_FILES[@]} -eq 0 ]]; then
   printf '\n'
   exit 0
 fi
+
+# ---------------------------------------------------------------------------
+# Parse per-file "# runner-timeout: N" declarations (header convention).
+# Only the first _DECL_SCAN_LINES lines are scanned — the declaration is a
+# header comment by definition, so no full-file read is needed. Values must
+# be integers in [1,600]; anything else (missing, zero, huge, malformed) is
+# ignored and the global default applies.
+# ---------------------------------------------------------------------------
+_DECL_SCAN_LINES=12
+for _decl_file in "${TEST_FILES[@]}"; do
+  _decl="$(head -n "${_DECL_SCAN_LINES}" "${_decl_file}" 2>/dev/null \
+    | sed -n 's/^#[[:space:]]*runner-timeout:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
+    | head -1)" || _decl=""
+  if [[ "${_decl}" =~ ^[0-9]+$ ]] && (( _decl >= 1 && _decl <= 600 )); then
+    FILE_TIMEOUT["${_decl_file}"]="${_decl}"
+  fi
+done
+unset _decl_file _decl
 
 # ---------------------------------------------------------------------------
 # Millisecond clock
@@ -143,14 +183,19 @@ _run_test() {
   test_name="$(basename "${test_file}" .sh)"
   local label="${test_file#${SCRIPT_DIR}/}"
 
+  # Ceiling: the file's own declared runner-timeout when present, else the
+  # global default. (The associative array is inherited by parallel-mode
+  # subshells via fork, so the lookup is safe in both execution modes.)
+  local file_timeout="${FILE_TIMEOUT[${test_file}]:-${_RUNNER_TIMEOUT}}"
+
   local tmpout
   tmpout="$(mktemp)"
   local rc=0
 
-  timeout "${_RUNNER_TIMEOUT}" bash "${test_file}" >"${tmpout}" 2>&1 || rc=$?
+  timeout "${file_timeout}" bash "${test_file}" >"${tmpout}" 2>&1 || rc=$?
   if [[ "${rc}" -eq 124 ]]; then
     printf '  %b⏱ TIMEOUT%b  %s (exceeded %ds)\n' \
-      "${_C_RED}" "${_C_RESET}" "${label}" "${_RUNNER_TIMEOUT}" >&2
+      "${_C_RED}" "${_C_RESET}" "${label}" "${file_timeout}" >&2
   fi
 
   if [[ "${rc}" -eq 0 ]]; then

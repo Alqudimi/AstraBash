@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Test Suite: http module
+# runner-timeout: 120
 # =============================================================================
 
 set -euo pipefail
@@ -38,6 +39,34 @@ AB_BOOT_MODE="fast"
 AB_PLUGINS_ENABLED=0
 source "${AB_ROOT_DIR}/astrabash.sh"
 ab::import http
+
+# ---------------------------------------------------------------------------
+# Live-network gate (v2.3.28): one cheap preflight probe (5s connect / 8s
+# hard cap) bounds this file's wall time deterministically. When the public
+# endpoint is down or unreachable, the live sections below degrade to
+# explicit SKIP lines instead of burning four full per-request ceilings —
+# the per-assertion response-empty contract already keeps those skips
+# honest. Offline sections (encoding, config, robustness, registration)
+# always run regardless of this gate.
+_AB_LIVE_NET=1
+if command -v curl &>/dev/null; then
+  curl -fsS --connect-timeout 5 --max-time 8 -o /dev/null "https://httpbin.org/get" 2>/dev/null || _AB_LIVE_NET=0
+elif ! command -v wget &>/dev/null; then
+  _AB_LIVE_NET=0
+fi
+if [[ "${_AB_LIVE_NET}" == "1" ]]; then
+  _t_ok "preflight: httpbin reachable — live sections armed"
+else
+  _t_skip "preflight: httpbin unreachable — live sections will SKIP (offline sections still run)"
+fi
+
+# Bounded live ceilings (v2.3.28): the module default timeout 30 means
+# connect 30s / max-time 90s PER REQUEST — four live requests could then
+# burn up to 360s, past any sane runner ceiling. With timeout 8 the worst
+# case is connect 8s / max 24s per request → 4 × 24s = 96s, inside the
+# declared runner-timeout 120 with the preflight (8s) and offline sections
+# (~2s) included. Slow-but-alive responses simply yield empty bodies and
+# hit the existing SKIP contract — slowness can no longer turn this red.
 
 # ---------------------------------------------------------------------------
 _t_hdr "URL Encoding / Decoding"
@@ -117,8 +146,9 @@ _t_eq "reset: headers cleared" "0" "${#_AB_HTTP_HEADERS[@]}"
 # ---------------------------------------------------------------------------
 _t_hdr "HTTP GET (live network)"
 
-if command -v curl &>/dev/null || command -v wget &>/dev/null; then
+if [[ "${_AB_LIVE_NET}" == "1" ]] && { command -v curl &>/dev/null || command -v wget &>/dev/null; }; then
   ab::http::reset
+  ab::http::set_timeout 8
   RESPONSE="$(ab::http::get "https://httpbin.org/get" 2>/dev/null)" || RESPONSE=""
   if [[ -n "${RESPONSE}" ]]; then
     _t_true "GET: httpbin returns non-empty body" test -n "${RESPONSE}"
@@ -142,8 +172,9 @@ fi
 # ---------------------------------------------------------------------------
 _t_hdr "HTTP POST (live network)"
 
-if command -v curl &>/dev/null; then
+if [[ "${_AB_LIVE_NET}" == "1" ]] && command -v curl &>/dev/null; then
   ab::http::reset
+  ab::http::set_timeout 8
   ab::http::set_header "Content-Type" "application/json"
   POST_RESP="$(ab::http::post "https://httpbin.org/post" '{"test":1}' 2>/dev/null)" || POST_RESP=""
   if [[ -n "${POST_RESP}" ]]; then
@@ -168,8 +199,9 @@ fi
 # ---------------------------------------------------------------------------
 _t_hdr "Download"
 
-if command -v curl &>/dev/null || command -v wget &>/dev/null; then
+if [[ "${_AB_LIVE_NET}" == "1" ]] && { command -v curl &>/dev/null || command -v wget &>/dev/null; }; then
   TMPFILE="$(mktemp)"
+  ab::http::set_timeout 8
   ab::http::download "https://httpbin.org/robots.txt" "${TMPFILE}" 2>/dev/null || true
   if [[ -s "${TMPFILE}" ]]; then
     _t_ok "download: file has content"

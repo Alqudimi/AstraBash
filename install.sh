@@ -27,7 +27,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 readonly _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly _AB_NAME="AstraBash"
-readonly _AB_VERSION="2.3.27"
+readonly _AB_VERSION="2.3.28"
 readonly _AB_MIN_BASH=4
 readonly _AB_MIN_ZSH=5
 
