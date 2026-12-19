@@ -243,6 +243,69 @@ done
 # ────────────────────────────────────────────────────────────────────────────
 
 # ────────────────────────────────────────────────────────────────────────────
+# Regression (2.3.29): inline comments used to truncate values at their
+# FIRST space (`val%%[[:space:]]*#*` matched a space, then anything, then
+# '#'). The fix strips a comment only where whitespace is ATTACHED to the
+# starter and only OUTSIDE the quoted span of a value that opens with a
+# quote. Every documented case is asserted against the real parser.
+# ────────────────────────────────────────────────────────────────────────────
+cat >"${_CFG_TMP}/comments.env" <<'EOF'
+# Inline-comment contract (2.3.29)
+C1 = hello world
+C2 = hello world # comment
+C3 = "hello world"  # note
+C4 = /a b/c #d
+C5 = multi  space  # tail
+C6 = value#nospace
+C7 = http://x.com/#anchor
+C8 = "my #tag"
+C9 = it's a # test
+C10 = "unterminated # value
+C11 = "esc\" quote"  # c
+EOF
+# C12 needs a literal tab — heredocs above avoid embedded tabs, so append
+# this line with printf instead (the adjacency pattern treats tabs as
+# whitespace exactly like spaces).
+printf 'C12 = tab\tvalue # c\n' >> "${_CFG_TMP}/comments.env"
+
+_t_section "Regression 2.3.29: inline comments (load_env)"
+ab::config::clear
+ab::config::load_env "${_CFG_TMP}/comments.env"
+_t_eq "$(ab::config::get C1)" "hello world" "C1 spaces, no comment → intact"
+_t_eq "$(ab::config::get C2)" "hello world" "C2 comment after spaces → value kept"
+_t_eq "$(ab::config::get C3)" "hello world" "C3 quoted + comment → unquoted clean"
+_t_eq "$(ab::config::get C4)" "/a b/c" "C4 path + comment → value kept"
+_t_eq "$(ab::config::get C5)" "multi  space" "C5 double spaces + comment → inner spacing kept"
+_t_eq "$(ab::config::get C6)" "value#nospace" "C6 no whitespace before # → '#' is data"
+_t_eq "$(ab::config::get C7)" "http://x.com/#anchor" "C7 URL fragment kept"
+_t_eq "$(ab::config::get C8)" "my #tag" "C8 '#' inside quotes kept"
+_t_eq "$(ab::config::get C9)" "it's a" "C9 mid-value apostrophe hides nothing"
+_t_eq "$(ab::config::get C10)" '"unterminated # value' "C10 unterminated quote → whole value literal"
+_t_eq "$(ab::config::get C11)" 'esc" quote' "C11 escaped quote survives, comment stripped"
+_t_eq "$(ab::config::get C12)" "$(printf 'tab\tvalue')" "C12 tab before comment"
+
+cat >"${_CFG_TMP}/comments.ini" <<'EOF'
+[inline]
+b1 = hello world ; note
+b2 = "a; b"
+b3 = "my #tag"
+b4 = "hello ; world"  # c
+b5 = keep ;nospace
+flag: true  # flag
+url=http://y/#frag
+EOF
+
+_t_section "Regression 2.3.29: inline comments (load_ini)"
+ab::config::clear
+ab::config::load_ini "${_CFG_TMP}/comments.ini"
+_t_eq "$(ab::config::get b1 inline)" "hello world" "b1 ';' comment after spaces → value kept"
+_t_eq "$(ab::config::get b2 inline)" "a; b" "b2 ';' inside quotes kept"
+_t_eq "$(ab::config::get b3 inline)" "my #tag" "b3 '#' inside quotes kept"
+_t_eq "$(ab::config::get b4 inline)" "hello ; world" "b4 quoted ';' + trailing comment"
+_t_eq "$(ab::config::get b5 inline)" "keep" "b5 whitespace-adjacent ';' is a comment"
+_t_eq "$(ab::config::get flag inline)" "true" "b6 ':' separator + comment"
+_t_eq "$(ab::config::get url inline)" "http://y/#frag" "b7 fragment without whitespace kept"
+
 _t_section "Regression: set -e hardening (2.3.10)"
 
 # 1) clear on a section with zero matches used to return 1 (trailing

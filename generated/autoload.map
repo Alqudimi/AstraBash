@@ -1,5 +1,5 @@
 # AstraBash Autoload Map
-# Generator: ab v2.3.28 (ab generate)
+# Generator: ab v2.3.29 (ab generate)
 # Format: FUNCTION_NAME|MODULE_ID
 #
 # ── ansi
@@ -33,6 +33,11 @@ ab::ansi::bg_rgb|ansi
 ab::ansi::strip|ansi
 ab::ansi::supports_color|ansi
 ab::ansi::color_depth|ansi
+# ── archive
+ab::archive::pack|archive
+ab::archive::unpack|archive
+ab::archive::list|archive
+ab::archive::verify|archive
 # ── arr
 ab::arr::contains|arr
 ab::arr::index_of|arr
@@ -1050,4 +1055,4 @@ ab::watch::on_modify|watch
 ab::watch::poll|watch
 ab::watch::list|watch
 ab::watch::debounce|watch
-# Total modules: 47 | Total functions: 1001
+# Total modules: 48 | Total functions: 1005

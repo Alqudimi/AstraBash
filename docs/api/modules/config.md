@@ -129,16 +129,18 @@ ab::config::load_kv "pairs.txt" ":"
 ab::config::get name    # → astrabash
 ```
 
-### Gotcha: inline comments truncate values at their first space
+### Inline comments: whitespace-adjacent and quote-aware (fixed in 2.3.29)
 
-The loaders strip inline comments with a whitespace-anchored pattern that fires **before** quote removal. When a value contains whitespace *and* the line contains a `#` (`.env` and INI) or `;` (INI only) later on, everything from the value's **first space** is discarded — quoting does not protect it:
+An inline `#` (`.env` and INI) or `;` (INI only) starts a comment only when **whitespace is directly attached to it**, and only **outside the quoted span** of a value that opens with a quote. Before 2.3.29 the strippers cut from the value's **first space** whenever a `#` or `;` appeared anywhere later in the line — `title = hello world # note` stored `hello`, and `"hello world"  # note` stored a dangling `"hello`. Fixed in 2.3.29:
 
 ```bash
-# title = hello world # comment   → stored value: hello
-# APP_TAG = "hello world"  # note → stored value: "hello   (quote left dangling)
+# title = hello world # note      → hello world            (comment stripped, value kept)
+# APP_TAG = "hello world"  # note → hello world            (quotes honored, then unquoted)
+# APP_TAG2 = "my #tag"            → my #tag                ('#' inside quotes is data)
+# APP_URL = http://x.com/#anchor  → http://x.com/#anchor   (no whitespace before '#')
 ```
 
-The safe rule: keep inline comments on lines whose values contain no whitespace (`port = 8080 # gateway` is fine; `title = hello world # note` is not). This is a known sharp edge, tracked in the backlog.
+Quote-awareness follows the unquote rule: only a value that **opens** with a quote is treated as quoted — an apostrophe mid-value (`it's a # test` → `it's a`) does not hide a trailing comment, and an unterminated opening quote (`"open # value`) makes the whole value literal. Inside double quotes an escaped `\"` does not close the span. This matches `dotenv`-style expectations and is covered by the `Regression 2.3.29` block in `tests/modules/test_config.sh`.
 
 ---
 

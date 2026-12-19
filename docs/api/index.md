@@ -21,6 +21,7 @@ Complete reference for all AstraBash public APIs. All functions follow the `ab::
 
 | Module | Link |
 |---|---|
+| `archive` | [Archive pack/unpack/verify](#archive) |
 | `arr` | [Array operations](#arr) |
 | `assert` | [Test assertions](#assert) |
 | `cli` | [CLI argument parser](#cli) |
@@ -942,4 +943,35 @@ Convert temperatures between C, F and K (case-insensitive, negative and decimal 
 
 ```bash
 ab::units::temp_convert 37 C F   # → 98.6
+```
+
+---
+
+## archive
+
+Pack, list, verify and unpack `tar` / `tar.gz` / `tgz` / `zip` archives with sha256 sidecar checksums and path-traversal guards. Full reference: [archive.md](modules/archive.md).
+
+```bash
+ab::import archive
+```
+
+### `ab::archive::pack ARCHIVE SRC [SRC...]`
+
+Build the archive and write an `ARCHIVE.sha256` sidecar (sha256sum format). Refuses to overwrite; members keep the paths you pass.
+
+### `ab::archive::list ARCHIVE`
+
+Print member names, one per line.
+
+### `ab::archive::verify ARCHIVE`
+
+Re-hash the archive and compare the sidecar — quiet rc=0, loud WARN + rc=1 on mismatch or missing sidecar.
+
+### `ab::archive::unpack ARCHIVE [DEST_DIR]`
+
+Extract after three guards: `..` member scan, escaping-symlink scan, sidecar check (when present). Destination auto-created only once all guards passed.
+
+```bash
+ab::archive::pack "backups/site.tgz" site ab.toml
+ab::archive::unpack "backups/site.tgz" "restored"
 ```

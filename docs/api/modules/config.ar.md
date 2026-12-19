@@ -162,21 +162,27 @@ ab::config::load_kv "pairs.txt" ":"
 ab::config::get name    # → astrabash
 ```
 
-### فخ: التعليق اللسفي يبتلع القيمة من أول مسافة فيها
+### التعليقات اللسفية: ملاصقة للمسافة ومُدركة للاقتباسات (أُصلحت في 2.3.29)
 
-المحللات تشطب التعليقات اللسفية بنمط مرسَّخ على المسافات يعمل **قبل**
-نزع الاقتباسات. عندما تحتوي القيمة على مسافات *و* احتوى السطر على `#`
-(في `.env` وINI) أو `;` (في INI فقط) فيما بعد، يُهمل كل شيء من **أول
-مسافة** في القيمة — والاقتباس لا يحميها:
+تبدأ `#` اللسفية (في `.env` و INI) أو `;` (في INI فقط) تعليقًا فقط عندما تكون
+**المسافة ملاصقة لها مباشرة**، وفقط **خارج نطاق الاقتباس** لقيمة تبدأ بعلامة
+اقتباس. قبل 2.3.29 كان الشطب يقطع من **أول مسافة** في القيمة متى وُجدت `#`
+أو `;` في أي مكان لاحق في السطر — `title = hello world # note` كانت تخزّن
+`hello`، و`"hello world"  # note` تخزّن `"hello` بعلامة اقتباس معلقة.
+أُصلحت في 2.3.29:
 
 ```bash
-# title = hello world # comment   → stored value: hello
-# APP_TAG = "hello world"  # note → stored value: "hello   (quote left dangling)
+# title = hello world # note      → hello world            (comment stripped, value kept)
+# APP_TAG = "hello world"  # note → hello world            (quotes honored, then unquoted)
+# APP_TAG2 = "my #tag"            → my #tag                ('#' inside quotes is data)
+# APP_URL = http://x.com/#anchor  → http://x.com/#anchor   (no whitespace before '#')
 ```
 
-القاعدة الآمنة: أبقِ التعليقات اللسفية على أسطر قيمها بلا مسافات
-(`port = 8080 # gateway` سليم؛ و`title = hello world # note` ليس كذلك).
-هذه حدّ حاد معروف ومتتبع في قائمة العمل.
+إدراك الاقتباسات يتبع قاعدة unquote: فقط القيمة التي **تبدأ** بعلامة اقتباس
+تُعامل كمقتبسة — الفاصلة العليا وسط القيمة (`it's a # test` → `it's a`) لا
+تحمي التعليق اللسفي، والاقتباس غير المغلق (`"open # value`) يجعل القيمة كلها
+حرفية. داخل الاقتباس المزدوج لا يُغلق النطاق بـ `\"` المهرَّب. هذا يطابق
+توقعات `dotenv` ومغطى بكتلة `Regression 2.3.29` في `tests/modules/test_config.sh`.
 
 ---
 

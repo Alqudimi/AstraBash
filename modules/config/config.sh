@@ -42,6 +42,103 @@ _ab_config_unquote() {
 }
 
 # ---------------------------------------------------------------------------
+# Internal: strip a trailing inline comment from a captured value.
+#   $1 = raw value as captured after '='
+#   $2 = comment starter characters ("#;" for INI, "#" for .env)
+# Result is returned via the global _AB_CFG_STRIP_RESULT — fork-free by
+# design: a command substitution here would cost one subshell per parsed
+# line (same convention as the starttime fingerprint fix in 2.3.26).
+#
+# Contract (mirrors _ab_config_unquote semantics, fixed 2.3.29):
+#   * A starter (# or ;) opens an inline comment ONLY when whitespace
+#     immediately precedes it: url=http://x/#frag and a=b;c keep their
+#     starter as literal data.
+#   * Quote-awareness follows _ab_config_unquote: only a value that OPENS
+#     with a quote is treated as quoted. Inside the quoted span (up to the
+#     matching close, honoring \" escapes for double quotes) every starter
+#     is literal data — "my #tag" keeps its '#'. An unterminated opening
+#     quote makes the whole value literal.
+#   * Quotes in the middle of a value are literal data, so an apostrophe in
+#     "it's a # test" does not hide the trailing comment.
+# The caller trims trailing whitespace afterwards.
+# ---------------------------------------------------------------------------
+_ab_config_strip_inline_comment() {
+  local val="$1" starters="$2"
+
+  # Fast path: no starter character anywhere → nothing to strip.
+  local slen=${#starters} si hit=0
+  for ((si = 0; si < slen; si++)); do
+    if [[ "${val}" == *"${starters:si:1}"* ]]; then
+      hit=1
+      break
+    fi
+  done
+  if (( ! hit )); then
+    _AB_CFG_STRIP_RESULT="${val}"
+    return 0
+  fi
+
+  # A value that OPENS with a quote is the only quoted case (same rule as
+  # _ab_config_unquote). Find the matching close; comments can only live
+  # in the text after it.
+  local open_quote=""
+  if [[ "${val}" == '"'* ]]; then
+    open_quote='"'
+  elif [[ "${val}" == "'"* ]]; then
+    open_quote="'"
+  fi
+
+  if [[ -n "${open_quote}" ]]; then
+    local n=${#val} i ch closed=-1
+    for ((i = 1; i < n; i++)); do
+      ch="${val:i:1}"
+      if [[ "${open_quote}" == '"' && "${ch}" == '\' ]]; then
+        i=$((i + 1)) # escaped char (\" or \\) stays inside the quote
+        continue
+      fi
+      if [[ "${ch}" == "${open_quote}" ]]; then
+        closed=${i}
+        break
+      fi
+    done
+    if (( closed < 0 )); then
+      # Unterminated opening quote: the whole value is one literal body.
+      _AB_CFG_STRIP_RESULT="${val}"
+      return 0
+    fi
+    local body="${val:0:closed + 1}"
+    local tail="${val:closed + 1}"
+    if [[ -z "${tail}" ]]; then
+      _AB_CFG_STRIP_RESULT="${body}"
+      return 0
+    fi
+    # Cut the comment out of the tail only — the adjacency pattern removes
+    # the span that begins at the whitespace directly attached to the
+    # starter, so the quoted body itself stays byte-identical.
+    if [[ "${starters}" == *';'* ]]; then
+      tail="${tail%%[[:space:]];*}"
+    fi
+    if [[ "${starters}" == *'#'* ]]; then
+      tail="${tail%%[[:space:]]#*}"
+    fi
+    _AB_CFG_STRIP_RESULT="${body}${tail}"
+    return 0
+  fi
+
+  # Unquoted value: the first starter with whitespace immediately attached
+  # to it starts the comment. The adjacency pattern cuts exactly there, so
+  # a value like "hello world # note" survives as "hello world" instead of
+  # being truncated at its first space (the 2.3.28-and-earlier bug).
+  if [[ "${starters}" == *';'* ]]; then
+    val="${val%%[[:space:]];*}"
+  fi
+  if [[ "${starters}" == *'#'* ]]; then
+    val="${val%%[[:space:]]#*}"
+  fi
+  _AB_CFG_STRIP_RESULT="${val}"
+}
+
+# ---------------------------------------------------------------------------
 # ab::config::clear [section]
 # Clear all stored config data (optionally only a specific section).
 # ---------------------------------------------------------------------------
@@ -118,7 +215,8 @@ ab::config::load_env() {
     if [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*) ]]; then
       key="${BASH_REMATCH[1]}"
       val="${BASH_REMATCH[2]}"
-      val="${val%%[[:space:]]*#*}"
+      _ab_config_strip_inline_comment "${val}" "#"
+      val="${_AB_CFG_STRIP_RESULT}"
       val="${val%"${val##*[![:space:]]}"}"
       val="$(_ab_config_unquote "${val}")"
       _AB_CONFIG_DATA["$(_ab_config_key "${_AB_CFG_DEFAULT_SECTION}" "${key}")"]="${val}"
@@ -157,8 +255,8 @@ ab::config::load_ini() {
       key="${BASH_REMATCH[1]}"
       key="${key%"${key##*[![:space:]]}"}"
       val="${BASH_REMATCH[2]}"
-      val="${val%%[[:space:]]*;*}"
-      val="${val%%[[:space:]]*#*}"
+      _ab_config_strip_inline_comment "${val}" "#;"
+      val="${_AB_CFG_STRIP_RESULT}"
       val="${val%"${val##*[![:space:]]}"}"
       val="$(_ab_config_unquote "${val}")"
       _AB_CONFIG_DATA["$(_ab_config_key "${section}" "${key}")"]="${val}"

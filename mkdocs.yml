@@ -160,6 +160,7 @@ nav:
     - I/O:
       - log: api/modules/log.md
       - file: api/modules/file.md
+      - archive: api/modules/archive.md
       - path: api/modules/path.md
       - env: api/modules/env.md
       - dotenv: api/modules/dotenv.md
@@ -217,6 +218,7 @@ nav:
       - clipboard بالعربية: api/modules/clipboard.ar.md
       - units بالعربية: api/modules/units.ar.md
       - config بالعربية: api/modules/config.ar.md
+      - archive بالعربية: api/modules/archive.ar.md
   - Architecture:
     - Overview: architecture/overview.md
     - Boot Sequence: runtime/boot-sequence.md

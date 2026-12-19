@@ -6,6 +6,52 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.29] — 2026-12-20
+
+### Fixed
+- **`config::load_env` / `config::load_ini`: inline comments no longer
+  truncate values at their first space (silent data loss, P0).** The old
+  strip patterns (`val%%[[:space:]]*#*`, `val%%[[:space:]]*;*`) match a
+  whitespace, then anything, then the starter — so `title = hello world
+  # comment` stored `hello`, `APP_TAG = "hello world"  # note` stored the
+  dangling `"hello`, and INI `"my #tag"` stored `"my`. The replacement
+  `_ab_config_strip_inline_comment` helper enforces the documented contract:
+  a `#`/`;` starts a comment only when whitespace is directly attached to
+  it (`url=http://x/#frag` and `a=b;c` keep their starter as data), and
+  quote-awareness follows `_ab_config_unquote` — only a value that OPENS
+  with a quote is quoted, so `"my #tag"` keeps its `#`, `"esc\" quote"  # c`
+  survives escaped quotes, an unterminated opening quote makes the whole
+  value literal, and a mid-value apostrophe (`it's a # test` → `it's a`)
+  hides nothing. The helper returns through a global variable
+  (`_AB_CFG_STRIP_RESULT`) instead of a command substitution — zero forks
+  per parsed line, the same convention as the 2.3.26 starttime fix.
+  19 new regression assertions in `tests/modules/test_config.sh`
+  (94/94 green); `docs/api/modules/config.md` + Arabic twin rewritten from
+  "known sharp edge" to the fixed contract (`scripts/verify_config_doc.sh`
+  76/76 green).
+
+### Added
+- **New `archive` module — 48 modules now.** `ab::archive::pack` (tar /
+  tar.gz / tgz / zip, sources validated before anything is created,
+  overwrite refused because `zip -r` silently updates stale archives,
+  parent directory auto-created, `ARCHIVE.sha256` sidecar in sha256sum
+  format via the first available of sha256sum / `shasum -a 256` /
+  `openssl dgst -sha256 -r`), `ab::archive::list` (`tar -tf` /
+  `unzip -Z1`), `ab::archive::verify` (quiet rc=0, loud WARN + rc=1 on
+  mismatch or missing sidecar), `ab::archive::unpack` (three guards run
+  BEFORE the destination is created: `..` member scan — version
+  independent, not delegated to the local tar; escaping-symlink-target
+  scan for tar formats; sidecar check when present — plus GNU tar 1.35's
+  own verified refusals as defense in depth). Scope honesty documented:
+  zip symlink targets are not parsed, backslash names are literal on
+  Linux, absolute-path members are contained by tar. 52 assertions in
+  `tests/modules/test_archive.sh` (74 test files now), full API page
+  `docs/api/modules/archive.md` + Arabic twin `archive.ar.md` with
+  38 byte-identical code fences (`scripts/verify_archive_doc.sh` — 36/36
+  green), registered in `docs/api/index.md` and `mkdocs.yml` (EN + AR nav).
+
+---
+
 ## [2.3.28] — 2026-12-20
 
 ### Fixed
