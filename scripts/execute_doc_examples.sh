@@ -131,6 +131,13 @@ extract_block "$color_page" "${WORK}/color_quick.sh"     1 "ab::color::paint"   
 extract_block "$color_page" "${WORK}/color_dash.sh"     10 "ab::color::theme_get" && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/color_dash.sh"     && run_block "color.md"  "status dashboard"     "${WORK}/color_dash.sh"      || FAILS=$((FAILS+1))
 extract_block "$color_page" "${WORK}/color_banner.sh"   11 "ab::color::gradient"  && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/color_banner.sh"   && run_block "color.md"  "truecolor banner"     "${WORK}/color_banner.sh"    || FAILS=$((FAILS+1))
 
+config_page="${AB_ROOT_DIR}/docs/api/modules/config.md"
+
+# Full-script example from the 2026-12-20 config rebuild (block index
+# counted on the rebuilt page; the script is self-contained and offline —
+# it creates its own fixtures in a mktemp dir).
+extract_block "$config_page" "${WORK}/config_bootstrap.sh" 21 "File layer" && sed -i "s#/path/to/astrabash.sh#${AB_ROOT_DIR}/astrabash.sh#" "${WORK}/config_bootstrap.sh" && run_block "config.md"  "layered bootstrap"   "${WORK}/config_bootstrap.sh" || FAILS=$((FAILS+1))
+
 echo
 if [[ "${FAILS}" -eq 0 ]]; then
   printf 'ALL EXAMPLES EXECUTED SUCCESSFULLY\n'

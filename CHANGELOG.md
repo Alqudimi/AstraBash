@@ -46,6 +46,37 @@ Versioning follows [Semantic Versioning](https://semver.org/).
      20 s in a full per-file timing sweep (72/72, zero failures), so no
      other file needs a declaration.
 
+### Documentation
+- **`docs/api/modules/config.md` rebuilt from scratch on the real
+  18-function API** (2026-12-20 docs shift, no code change). The old page
+  documented 13 functions that do not exist (`load_file`, `load_defaults`,
+  `get_int`, `get_bool`, `get_list`, `get_required`, `set_default`,
+  `is_set`, `is_default`, `validate`, `require_keys`, `section`, `diff`)
+  plus an invented source-priority system, dot notation, JSON support and
+  `get KEY [DEFAULT]` semantics — none of which are in the module. The new
+  page documents every real export (`load`, `load_env`, `load_ini`,
+  `load_kv`, `get`, `set`, `has`, `unset`, `keys`, `sections`, `count`,
+  `dump`, `export`, `merge`, `clear`, `write_env`, `write_ini`,
+  `from_env`) with its real contract: section isolation, the `_` flat
+  section, loader accumulation, the auto-detect order (`[section]` content
+  → `.ini/.cfg/.conf` extension → `.env`), real error codes
+  (`ERR_CONFIG_MISSING_ARG` / `ERR_CONFIG_NOT_FOUND`) with the
+  `set -e` guard requirement (an unguarded failing loader aborts the
+  caller — reproduced), and honest sharp edges (inline comments truncate
+  space-containing values at their first space, before quote removal;
+  `load_kv` does not trim values; `export` concatenates the prefix
+  verbatim; `write_ini` sorts sections but not keys inside blocks —
+  `write_env` sorts everything). Every example was executed on v2.3.28
+  before publication; the self-contained layered-bootstrap script is
+  registered in `scripts/execute_doc_examples.sh` (EXEC-OK).
+  `scripts/verify_config_doc.sh` (new, 76 checks) re-verifies the page
+  live: function existence, executed contracts, ghost absence, and
+  byte-identical code fences between the English page and its new Arabic
+  twin **`config.ar.md`** (Arabic API pages now total 15). `mkdocs.yml`
+  nav updated; accuracy-audit queue drops to 25 pages / 274 real ghost
+  references (scanner: 389 tokens on 37 pages, 115 of them the
+  intentional warnings in rebuilt pages).
+
 ---
 
 ## [2.3.27] — 2026-12-19
